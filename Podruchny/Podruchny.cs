@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -522,12 +523,13 @@ class MainForm : Form
         // Установка курсоров — отдельная вкладка.
         buildPage = pageCursor;
         Header(pageCursor, "Установка курсоров", "Установите собственный курсор Windows из файла .cur или .ani");
-        var cursorCard = Section("Курсор Windows", 104, 220);
+        var cursorCard = Section("Курсор Windows", 104, 270);
         cursorStatus = new Label { Left = 20, Top = 55, Width = 680, Height = 48, Text = "Выберите файл курсора (.cur или .ani).\r\nФайл будет скопирован в папку программы пользователя.", ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9.5f) };
         cursorCard.Controls.Add(cursorStatus);
         var chooseCursor = Btn(cursorCard, "Выбрать и установить курсор", 20, 118, 330, InstallCursor); chooseCursor.Primary = true; chooseCursor.Height = 44;
         var restoreCursor = Btn(cursorCard, "Вернуть стандартный", 370, 118, 314, RestoreCursor); restoreCursor.Height = 44;
-        Note(pageCursor, "Поддерживаются статические и анимированные курсоры Windows. Изменение применяется для текущего пользователя.", 350);
+        var choosePack = Btn(cursorCard, "Установить пак курсоров (.zip)", 20, 174, 664, InstallCursorPack); choosePack.Primary = true; choosePack.Height = 44;
+        Note(pageCursor, "Поддерживаются .cur и .ani. Для пакета выберите ZIP с файлами курсоров; программа распознает роли по именам файлов и применит найденные курсоры.", 400);
 
         // Настройки
         buildPage = pageSettings;
@@ -670,17 +672,18 @@ class MainForm : Form
         foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) { b.Active = b == selected; b.Invalidate(); }
         // Мягкое появление страницы: небольшой сдвиг и плавное ускорение/замедление.
         if (pageAnimTimer == null) { pageAnimTimer = new System.Windows.Forms.Timer(); pageAnimTimer.Interval = 16; pageAnimTimer.Tick += AnimatePageTick; }
-        pageAnimTimer.Stop(); animatingPage = page; pageAnimStep = 0; page.Left = 246; pageAnimTimer.Start();
+        pageAnimTimer.Stop(); animatingPage = page; pageAnimStep = 0; page.Left = 254; pageAnimTimer.Start();
     }
     void AnimatePageTick(object sender, EventArgs e)
     {
         if (animatingPage == null) { pageAnimTimer.Stop(); return; }
         pageAnimStep += 1;
-        float t = Math.Min(1f, pageAnimStep / 20f);
-        // Smoothstep: движение начинается и заканчивается без рывков.
-        float eased = t * t * (3f - 2f * t);
-        animatingPage.Left = 240 + (int)Math.Round(6 * (1f - eased));
-        if (pageAnimStep >= 20) { animatingPage.Left = 240; animatingPage = null; pageAnimTimer.Stop(); }
+        float t = Math.Min(1f, pageAnimStep / 28f);
+        // Более длинная ease-out анимация с мягким затуханием скорости.
+        float inv = 1f - t;
+        float eased = 1f - inv * inv * inv * inv;
+        animatingPage.Left = 240 + (int)Math.Round(14 * (1f - eased));
+        if (pageAnimStep >= 28) { animatingPage.Left = 240; animatingPage = null; pageAnimTimer.Stop(); }
     }
     void ShowTranslatePage() { ActivatePage(pageTranslate, navTranslate); }
     void ShowToolsPage() { ActivatePage(pageTools, navTools); }
@@ -721,6 +724,79 @@ class MainForm : Form
             catch (Exception ex) { MessageBox.Show(this, "Не удалось установить курсор: " + ex.Message, "Курсоры", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
     }
+    void InstallCursorPack()
+    {
+        using (var d = new OpenFileDialog { Title = "Выберите ZIP-пак курсоров", Filter = "Архивы ZIP (*.zip)|*.zip", CheckFileExists = true })
+        {
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCHelper", "Cursors");
+                string packDir = Path.Combine(root, "Pack_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                Directory.CreateDirectory(packDir);
+                var roles = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { "Arrow", new[] { "arrow", "normal", "обыч", "основн", "default" } },
+                    { "Help", new[] { "help", "справ" } },
+                    { "AppStarting", new[] { "appstarting", "working", "занят", "запуск" } },
+                    { "Wait", new[] { "wait", "busy", "ожидан", "занят" } },
+                    { "Crosshair", new[] { "cross", "precision", "прицел" } },
+                    { "IBeam", new[] { "ibeam", "text", "текст" } },
+                    { "NWPen", new[] { "pen", "handwriting", "перо" } },
+                    { "No", new[] { "no", "unavailable", "запрет", "недоступ" } },
+                    { "SizeNS", new[] { "sizens", "vertical", "vert", "вертик" } },
+                    { "SizeWE", new[] { "sizewe", "horizontal", "горизонт" } },
+                    { "SizeNWSE", new[] { "sizenwse", "nwse", "diagonal1" } },
+                    { "SizeNESW", new[] { "sizenesw", "nesw", "diagonal2" } },
+                    { "SizeAll", new[] { "sizeall", "move", "перемещ" } },
+                    { "UpArrow", new[] { "uparrow", "up_arrow" } },
+                    { "Hand", new[] { "hand", "link", "ссылка" } }
+                };
+                int copied = 0;
+                using (var archive = ZipFile.OpenRead(d.FileName))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        string ext = Path.GetExtension(entry.FullName);
+                        if (!ext.Equals(".cur", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".ani", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (String.IsNullOrEmpty(entry.Name)) continue;
+                        string dest = Path.Combine(packDir, Path.GetFileName(entry.Name));
+                        string baseName = Path.GetFileNameWithoutExtension(entry.Name);
+                        int suffix = 1;
+                        while (File.Exists(dest)) dest = Path.Combine(packDir, baseName + "_" + suffix++ + ext);
+                        using (var input = entry.Open()) using (var output = File.Create(dest)) input.CopyTo(output);
+                        copied++;
+                    }
+                }
+                if (copied == 0) throw new InvalidDataException("В архиве не найдены файлы .cur или .ani.");
+
+                var installed = new List<string>();
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors"))
+                {
+                    foreach (string file in Directory.GetFiles(packDir))
+                    {
+                        string name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
+                        foreach (var role in roles)
+                        {
+                            bool match = false;
+                            foreach (string token in role.Value)
+                                if (name.Contains(token)) { match = true; break; }
+                            if (!match) continue;
+                            key.SetValue(role.Key, file, RegistryValueKind.String);
+                            installed.Add(role.Key);
+                            break;
+                        }
+                    }
+                }
+                CursorNative.Apply();
+                cursorStatus.Text = "Пак установлен: " + copied + " файлов.\r\nНазначено системных ролей: " + installed.Count + (installed.Count > 0 ? " (" + String.Join(", ", installed.ToArray()) + ")" : ". Имена файлов не совпали с известными ролями.");
+                if (!installed.Contains("Arrow"))
+                    MessageBox.Show(this, "Файлы скопированы, но основной курсор (Arrow) не распознан. Переименуйте файл основного курсора в arrow.cur и установите пак повторно.", "Пак курсоров", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Не удалось установить пак курсоров: " + ex.Message, "Курсоры", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+    }
+
     void RestoreCursor()
     {
         try
