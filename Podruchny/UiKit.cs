@@ -919,3 +919,109 @@ class IconPreview : Control
         g.DrawImage(AppIcon.Image, new Rectangle(0, 0, Width, Height));
     }
 }
+
+// Анимация во время распознавания музыки: пульсирующие кольца, круговой таймер и бегущий эквалайзер.
+class SoundWave : Control
+{
+    const double RecordSeconds = 12.0;
+    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 33 };
+    DateTime started;
+    bool running;
+
+    public SoundWave()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Visible = false;
+        timer.Tick += (s, e) => { if (Visible) Invalidate(); };
+    }
+
+    public void Begin() { started = DateTime.Now; running = true; Visible = true; timer.Start(); Invalidate(); }
+    public void End() { running = false; timer.Stop(); Visible = false; }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) timer.Dispose();
+        base.Dispose(disposing);
+    }
+
+    static Color Mix(Color a, Color b, double t)
+    {
+        t = Math.Max(0, Math.Min(1, t));
+        return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Backdrop.Paint(g, this, false);
+        if (!running) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        double t = (DateTime.Now - started).TotalSeconds;
+        bool recording = t < RecordSeconds;
+        double fade = Math.Min(1.0, t / 0.6);                       // плавное появление
+        float cx = Width / 2f, cy = (Height - 26) / 2f;
+        double energy = recording ? 1.0 : 0.55;                     // после записи волны спокойнее
+
+        // 1) расходящиеся кольца
+        for (int k = 0; k < 3; k++)
+        {
+            double p = (t * 0.5 + k / 3.0) % 1.0;
+            float r = (float)(30 + p * 78);
+            int a = (int)((1 - p) * (1 - p) * 120 * fade * (recording ? 1 : 0.6));
+            using (var pen = new Pen(Color.FromArgb(Math.Max(0, a), Theme.Accent), 2f))
+                g.DrawEllipse(pen, cx - r, cy - r, r * 2, r * 2);
+        }
+
+        // 2) эквалайзер из скруглённых полосок, сильнее у центра
+        int n = 51; float gap = (Width - 30f) / (n - 1);
+        using (var pen = new Pen(Theme.Accent, 5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            for (int i = 0; i < n; i++)
+            {
+                float x = 15 + i * gap;
+                float dx = Math.Abs(x - cx);
+                if (dx < 40) continue;                              // под центральным кругом
+                double d = (x - cx) / (Width / 2.0);
+                double env = Math.Exp(-d * d * 2.2);                // колокол: края ниже
+                double wave = 0.55 * Math.Abs(Math.Sin(t * 3.1 + i * 0.47))
+                            + 0.30 * Math.Abs(Math.Sin(t * 5.3 - i * 0.83))
+                            + 0.15 * Math.Abs(Math.Sin(t * 8.1 + i * 1.9));
+                if (!recording) wave = 0.5 + 0.5 * Math.Sin(t * 4.0 - Math.Abs(d) * 9.0);  // бегущая волна «поиска»
+                double h = (6 + (Height - 80) * 0.5 * env * wave * energy) * fade;
+                pen.Color = Color.FromArgb((int)(255 * (0.35 + 0.65 * env) * fade), Mix(Theme.AccentDark, Theme.Accent, env * wave + 0.15));
+                g.DrawLine(pen, x, cy - (float)h, x, cy + (float)h);
+            }
+        }
+
+        // 3) центральный диск с нотой и круговым таймером
+        float R = 30;
+        using (var glow = new SolidBrush(Color.FromArgb((int)(40 + 25 * Math.Sin(t * 4)), Theme.Accent)))
+            g.FillEllipse(glow, cx - R - 8, cy - R - 8, (R + 8) * 2, (R + 8) * 2);
+        using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, cx - R, cy - R, R * 2, R * 2);
+        using (var f = new Font("Segoe UI Symbol", 20f, FontStyle.Bold))
+        using (var b = new SolidBrush(Theme.Ink))
+        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            g.DrawString("\u266A", f, b, new RectangleF(cx - R, cy - R, R * 2, R * 2), sf);
+        float ar = R + 8;
+        using (var back = new Pen(Color.FromArgb(70, Theme.Muted), 3f))
+            g.DrawEllipse(back, cx - ar, cy - ar, ar * 2, ar * 2);
+        float sweep = recording ? (float)(360.0 * t / RecordSeconds) : 360f;
+        using (var arc = new Pen(Theme.Accent, 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            if (recording) g.DrawArc(arc, cx - ar, cy - ar, ar * 2, ar * 2, -90f, sweep);
+            else g.DrawArc(arc, cx - ar, cy - ar, ar * 2, ar * 2, (float)(t * 300 % 360), 90f);   // крутится при поиске
+        }
+
+        // 4) подпись
+        string caption = recording
+            ? "Слушаю… осталось " + Math.Max(1, (int)Math.Ceiling(RecordSeconds - t)) + " с"
+            : "Ищу совпадение в каталоге" + new string('.', 1 + (int)(t * 2) % 3);
+        using (var f = new Font("Segoe UI", 10f))
+        using (var b = new SolidBrush(Theme.Muted))
+        using (var sf = new StringFormat { Alignment = StringAlignment.Center })
+            g.DrawString(caption, f, b, new RectangleF(0, Height - 24, Width, 22), sf);
+    }
+}

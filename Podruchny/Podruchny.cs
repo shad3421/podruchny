@@ -392,7 +392,7 @@ class MainForm : Form
     Label themeName;
     Segmented settingsTabs;
     Panel setLook, setWall, setTabs, setUpd, currentPage;
-    Label updVersion, updStatus; RoundButton updCheck, updInstall; Toggle updAuto; ProgressBar updBar; UpdateInfo updFound;
+    SoundWave musicWave; Label updVersion, updStatus; RoundButton updCheck, updInstall; Toggle updAuto; ProgressBar updBar; UpdateInfo updFound;
     readonly bool[] tabOn = { true, true, true, true };           // translate, autoclicker, music, Happ
     readonly Toggle[] tabToggle = new Toggle[4];
     static readonly int[] TabHk = { HK_TRANSLATE, HK_CLICK, HK_MUSIC, HK_HAPP };
@@ -481,6 +481,9 @@ class MainForm : Form
         var musicCard = Section("Распознавание музыки", 104, 300);
         recognizeButton = Btn(musicCard, "Распознать музыку (12 секунд)", 20, 48, 260, RecognizePcMusic);
         recognizeButton.Primary = true; recognizeButton.Height = 42;
+
+        musicWave = new SoundWave { Left = 20, Top = 100, Width = 564, Height = 190 };
+        musicCard.Controls.Add(musicWave);
 
         // Результат полностью скрыт до успешного распознавания.
         trackCover = new PictureBox { Left = 20, Top = 108, Width = 150, Height = 150, BackColor = Theme.Field, SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle, Visible = false };
@@ -1213,7 +1216,11 @@ class MainForm : Form
         string helper = GetMusicHelper();
         if (helper == null)
         {
-            status.Text = "Модуль распознавания музыки не найден внутри Podruchny.exe.";
+            status.Text = "В этой сборке нет модуля распознавания (он собирается через GitHub). Показываю только анимацию.";
+            musicWave.Begin();
+            var demo = new System.Windows.Forms.Timer { Interval = 6000 };
+            demo.Tick += (s2, e2) => { demo.Stop(); demo.Dispose(); musicWave.End(); };
+            demo.Start();
             return;
         }
         recognizingMusic = true;
@@ -1224,6 +1231,7 @@ class MainForm : Form
         if (trackRevealTimer != null) trackRevealTimer.Stop();
         recognizeButton.Text = "Запись и распознавание…";
         recognizeButton.Enabled = false;
+        musicWave.Begin();
         status.Text = "Включите музыку на компьютере. Записываю системный звук…";
         ThreadPool.QueueUserWorkItem(_ =>
         {
@@ -1270,6 +1278,7 @@ class MainForm : Form
             BeginInvoke((Action)(() =>
             {
                 recognizingMusic = false;
+                musicWave.End();
                 recognizeButton.Enabled = true;
                 recognizeButton.Text = "Распознать музыку (12 секунд)";
                 if (resultStatus == "success")
