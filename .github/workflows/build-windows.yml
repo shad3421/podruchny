@@ -1,0 +1,77 @@
+name: Build and Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "0.0.1"
+          if ("${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart("v") }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Set-Content -Path Podruchny/Version.cs -Value "[assembly: System.Reflection.AssemblyVersion(`"$v.0`")]`n[assembly: System.Reflection.AssemblyFileVersion(`"$v.0`")]"
+
+      - name: Build music recognizer
+        shell: pwsh
+        working-directory: Podruchny
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-music.txt
+          python -m PyInstaller --onefile --noconsole --name music_recognizer --collect-all shazamio --collect-all shazamio_core --collect-all soundcard music_recognizer.py
+          if ($LASTEXITCODE -ne 0) { throw "Music helper build failed" }
+          Copy-Item dist\music_recognizer.exe music_recognizer.exe
+
+      - name: Build Podruchny.exe
+        shell: pwsh
+        working-directory: Podruchny
+        run: |
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          & "$fw\csc.exe" /nologo /noconfig /nostdlib+ /codepage:65001 /langversion:5 /target:winexe /platform:x64 /win32icon:icon.ico /out:Podruchny.exe `
+            /resource:appicon.png,Podruchny.appicon.png `
+            /resource:music_recognizer.exe,Podruchny.music_recognizer.exe `
+            /reference:"$fw\mscorlib.dll" /reference:"$fw\System.dll" /reference:"$fw\System.Drawing.dll" `
+            /reference:"$fw\System.Windows.Forms.dll" /reference:"$fw\System.Web.Extensions.dll" `
+            Podruchny.cs UiKit.cs Wallpaper.cs Updater.cs Version.cs
+          if ($LASTEXITCODE -ne 0) { throw "Podruchny build failed" }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          Copy-Item Podruchny\Podruchny.exe Installer\Podruchny.exe
+          Set-Content -Path Installer\version.txt -Value "${{ steps.ver.outputs.version }}" -NoNewline
+          Push-Location Installer
+          & "$fw\csc.exe" /nologo /noconfig /nostdlib+ /codepage:65001 /langversion:5 /target:winexe /platform:x64 /win32icon:..\Podruchny\icon.ico /out:Podruchny_Setup.exe `
+            /resource:version.txt,version.txt /resource:Podruchny.exe,Podruchny.exe `
+            /reference:"$fw\mscorlib.dll" /reference:"$fw\System.dll" /reference:"$fw\System.Drawing.dll" /reference:"$fw\System.Windows.Forms.dll" `
+            Installer.cs
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          Pop-Location
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Podruchny-Setup
+          path: Installer/Podruchny_Setup.exe
+
+      - name: Attach to GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Installer/Podruchny_Setup.exe
+          generate_release_notes: true
