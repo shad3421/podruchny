@@ -1,0 +1,921 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+// Anything that tints the wallpaper behind its children (cards, sidebar).
+interface IBackdrop { Color Tint { get; } }
+
+static class Theme
+{
+    // The palette is not readonly: the user can switch the colour theme in Settings (see Apply).
+    public static Color Back = Color.FromArgb(24, 26, 33), Side = Color.FromArgb(16, 17, 22), Card = Color.FromArgb(34, 37, 47),
+        Field = Color.FromArgb(48, 52, 65), Line = Color.FromArgb(56, 60, 75), Text = Color.FromArgb(237, 238, 242), Muted = Color.FromArgb(150, 156, 174),
+        Accent = Color.FromArgb(245, 182, 66), AccentDark = Color.FromArgb(226, 142, 38), Ink = Color.FromArgb(31, 23, 6), Danger = Color.FromArgb(236, 94, 101);
+    public static Color GradTop = Color.FromArgb(31, 33, 45), GradBottom = Color.FromArgb(16, 17, 23);
+
+    public class Preset
+    {
+        public string Name; public Color Accent; public float Hue, Sat;
+        public Preset(string name, int r, int g, int b, float hue, float sat) { Name = name; Accent = Color.FromArgb(r, g, b); Hue = hue; Sat = sat; }
+    }
+    // Hue/Sat describe the tint of the dark background. The first theme is the original look of the program.
+    public static readonly Preset[] Presets = {
+        new Preset("Янтарь",  245, 182,  66, 228, 0.16f),
+        new Preset("Океан",    86, 160, 250, 215, 0.22f),
+        new Preset("Фиалка",  166, 128, 255, 258, 0.20f),
+        new Preset("Мята",     74, 208, 156, 165, 0.18f),
+        new Preset("Роза",    244, 114, 182, 328, 0.18f),
+        new Preset("Бирюза",   45, 200, 212, 187, 0.20f),
+        new Preset("Лайм",    163, 210,  74,  80, 0.16f),
+        new Preset("Серебро", 200, 206, 220, 225, 0.05f)
+    };
+
+    // colours that change with the theme, in a fixed order (used to repaint controls that cache colours)
+    public static Color[] Palette() { return new[] { Back, Side, Card, Field, Line, Muted, Accent, AccentDark, Ink }; }
+
+    public static string ThemeName(int index) { return index >= 0 && index < Presets.Length ? Presets[index].Name : "Свой цвет"; }
+
+    // index below Presets.Length: a ready theme; otherwise own accent colour
+    public static void ApplyIndex(int index, Color custom)
+    {
+        if (index >= 0 && index < Presets.Length) { var p = Presets[index]; Apply(p.Accent, p.Hue, p.Sat, index == 0); }
+        else Apply(custom, custom.GetHue(), custom.GetSaturation() < 0.12f ? 0.04f : 0.16f, false);
+    }
+
+    public static void Apply(Color accent, float hue, float sat, bool original)
+    {
+        Accent = accent;
+        if (original)
+        {
+            Back = Color.FromArgb(24, 26, 33); Side = Color.FromArgb(16, 17, 22); Card = Color.FromArgb(34, 37, 47);
+            Field = Color.FromArgb(48, 52, 65); Line = Color.FromArgb(56, 60, 75); Muted = Color.FromArgb(150, 156, 174);
+            GradTop = Color.FromArgb(31, 33, 45); GradBottom = Color.FromArgb(16, 17, 23);
+            AccentDark = Color.FromArgb(226, 142, 38); Ink = Color.FromArgb(31, 23, 6);
+            return;
+        }
+        Back = Hsl(hue, sat, 0.112f); Side = Hsl(hue, sat, 0.074f); Card = Hsl(hue, sat, 0.159f);
+        Field = Hsl(hue, sat, 0.222f); Line = Hsl(hue, sat, 0.257f); Muted = Hsl(hue, sat * 0.85f, 0.635f);
+        GradTop = Hsl(hue, sat * 1.15f, 0.149f); GradBottom = Hsl(hue, sat * 1.15f, 0.076f);
+        AccentDark = Hsl(accent.GetHue(), accent.GetSaturation(), accent.GetBrightness() * 0.80f);
+        Ink = accent.GetBrightness() > 0.5f ? Color.FromArgb(20, 22, 28) : Color.White;
+    }
+
+    public static Color Hsl(float h, float s, float l)
+    {
+        s = Math.Max(0f, Math.Min(1f, s)); l = Math.Max(0f, Math.Min(1f, l));
+        h = ((h % 360f) + 360f) % 360f;
+        float c = (1f - Math.Abs(2f * l - 1f)) * s, x = c * (1f - Math.Abs((h / 60f) % 2f - 1f)), m = l - c / 2f;
+        float r = 0, g = 0, b = 0;
+        if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
+        else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+        return Color.FromArgb((int)Math.Round((r + m) * 255f), (int)Math.Round((g + m) * 255f), (int)Math.Round((b + m) * 255f));
+    }
+
+    // 0..255 opacity of cards over a wallpaper (without a wallpaper they are always solid)
+    public static int CardAlpha = 215;
+    public static int CardTint { get { return Backdrop.Active ? CardAlpha : 255; } }
+    public static int SideTint { get { return Backdrop.Active ? Math.Min(255, CardAlpha + 25) : 255; } }
+
+    static float k;
+    public static float K
+    {
+        get
+        {
+            if (k == 0) using (var g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96f;
+            return k;
+        }
+    }
+
+    public static Color A(int alpha, Color c) { return Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), c); }
+
+    public static GraphicsPath Round(Rectangle r, int radius)
+    {
+        int d = Math.Max(2, radius * 2);
+        var p = new GraphicsPath();
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+    public static void Fill(Graphics g, Rectangle r, int radius, Color c)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var p = Round(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), radius))
+        using (var b = new SolidBrush(c)) g.FillPath(b, p);
+    }
+    public static void FillGradient(Graphics g, Rectangle r, int radius, Color top, Color bottom)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var p = Round(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), radius))
+        using (var b = new LinearGradientBrush(new Rectangle(r.X, r.Y, r.Width, Math.Max(2, r.Height)), top, bottom, 90f)) g.FillPath(b, p);
+    }
+    public static void Outline(Graphics g, Rectangle r, int radius, Color c, float width)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var p = Round(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), radius))
+        using (var pen = new Pen(c, width)) g.DrawPath(pen, p);
+    }
+    // a keyboard key: darker base under a lighter cap
+    public static void KeyCap(Graphics g, Rectangle r, string text, Font f, Color fore)
+    {
+        int k = Math.Max(2, r.Height / 10);
+        Fill(g, r, r.Height / 5, Side);
+        var cap = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, r.Height - k - 1);
+        Fill(g, cap, r.Height / 5, Field);
+        TextRenderer.DrawText(g, text, f, cap, fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
+    // small line icons for the sidebar: 0 translate, 1 clicker, 2 music, 3 launch, 4 settings
+    public static void Icon(Graphics g, int kind, Rectangle r, Color c)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float s = r.Width, x = r.X, y = r.Y, k = g.DpiX / 96f;
+        using (var pen = new Pen(c, 1.8f * k))
+        using (var br = new SolidBrush(c))
+        {
+            pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+            switch (kind)
+            {
+                case 0:
+                    float a = s * 0.30f, m = s * 0.08f;
+                    g.DrawLines(pen, new[] { new PointF(x + m, y + m + a), new PointF(x + m, y + m), new PointF(x + m + a, y + m) });
+                    g.DrawLines(pen, new[] { new PointF(x + s - m - a, y + m), new PointF(x + s - m, y + m), new PointF(x + s - m, y + m + a) });
+                    g.DrawLines(pen, new[] { new PointF(x + s - m, y + s - m - a), new PointF(x + s - m, y + s - m), new PointF(x + s - m - a, y + s - m) });
+                    g.DrawLines(pen, new[] { new PointF(x + m + a, y + s - m), new PointF(x + m, y + s - m), new PointF(x + m, y + s - m - a) });
+                    g.DrawLine(pen, x + s * 0.30f, y + s * 0.42f, x + s * 0.70f, y + s * 0.42f);
+                    g.DrawLine(pen, x + s * 0.30f, y + s * 0.58f, x + s * 0.55f, y + s * 0.58f);
+                    break;
+                case 1:
+                    g.FillPolygon(br, new[] {
+                        new PointF(x + s * 0.22f, y + s * 0.08f), new PointF(x + s * 0.22f, y + s * 0.84f), new PointF(x + s * 0.41f, y + s * 0.66f),
+                        new PointF(x + s * 0.55f, y + s * 0.94f), new PointF(x + s * 0.67f, y + s * 0.88f), new PointF(x + s * 0.53f, y + s * 0.60f),
+                        new PointF(x + s * 0.80f, y + s * 0.58f) });
+                    break;
+                case 2:
+                    g.FillEllipse(br, x + s * 0.12f, y + s * 0.62f, s * 0.30f, s * 0.24f);
+                    g.DrawLine(pen, x + s * 0.40f, y + s * 0.72f, x + s * 0.40f, y + s * 0.14f);
+                    g.DrawBezier(pen, x + s * 0.40f, y + s * 0.14f, x + s * 0.62f, y + s * 0.20f, x + s * 0.82f, y + s * 0.30f, x + s * 0.78f, y + s * 0.52f);
+                    break;
+                case 3:
+                    g.DrawEllipse(pen, x + s * 0.08f, y + s * 0.08f, s * 0.84f, s * 0.84f);
+                    g.FillPolygon(br, new[] { new PointF(x + s * 0.42f, y + s * 0.32f), new PointF(x + s * 0.42f, y + s * 0.68f), new PointF(x + s * 0.70f, y + s * 0.50f) });
+                    break;
+                default:
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float yy = y + s * (0.22f + 0.28f * i);
+                        float kx = x + s * (i == 0 ? 0.64f : i == 1 ? 0.34f : 0.72f);
+                        g.DrawLine(pen, x + s * 0.08f, yy, x + s * 0.92f, yy);
+                        g.FillEllipse(br, kx - s * 0.10f, yy - s * 0.10f, s * 0.20f, s * 0.20f);
+                    }
+                    break;
+            }
+        }
+    }
+
+    public static void StyleCombo(ComboBox c)
+    {
+        c.DrawMode = DrawMode.OwnerDrawFixed;
+        c.ItemHeight = (int)(26 * K);
+        c.DrawItem += (s, e) =>
+        {
+            if (e.Index < 0) return;
+            bool sel = (e.State & DrawItemState.Selected) != 0;
+            bool cur = e.Index == ((ComboBox)s).SelectedIndex;
+            using (var b = new SolidBrush(Field)) e.Graphics.FillRectangle(b, e.Bounds);
+            if (sel || cur)
+            {
+                var row = new Rectangle(e.Bounds.X + (int)(3 * K), e.Bounds.Y + (int)(2 * K), e.Bounds.Width - (int)(6 * K), e.Bounds.Height - (int)(4 * K));
+                Fill(e.Graphics, row, (int)(6 * K), sel ? Accent : A(45, Accent));
+            }
+            var rect = new Rectangle(e.Bounds.X + (int)(12 * K), e.Bounds.Y, e.Bounds.Width - (int)(16 * K), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, ((ComboBox)s).Items[e.Index].ToString(), e.Font, rect, sel ? Ink : Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+    }
+}
+
+// Paints the background of any control: the (dimmed) wallpaper section behind it plus the tints of the cards and panels around it.
+static class Backdrop
+{
+    public static WallpaperEngine Engine;
+    public static bool Active { get { return Engine != null && Engine.HasWallpaper; } }
+
+    public static void Paint(Graphics g, Control c, bool includeSelf)
+    {
+        Rectangle r = new Rectangle(Point.Empty, c.ClientSize);
+        if (r.Width <= 0 || r.Height <= 0) return;
+        Bitmap frame = Engine != null ? Engine.Frame : null;
+        if (frame == null)
+        {
+            using (var b = new SolidBrush(Theme.Back)) g.FillRectangle(b, r);
+        }
+        else
+        {
+            Point o = Point.Empty;
+            for (Control p = c; p != null && !(p is Form); p = p.Parent) { o.X += p.Left; o.Y += p.Top; }
+            g.DrawImage(frame, r, o.X, o.Y, r.Width, r.Height, GraphicsUnit.Pixel);
+        }
+        var chain = new List<IBackdrop>();
+        for (Control p = includeSelf ? c : c.Parent; p != null && !(p is Form); p = p.Parent)
+        {
+            var b = p as IBackdrop;
+            if (b != null) chain.Insert(0, b);
+        }
+        foreach (var b in chain)
+        {
+            Color t = b.Tint;
+            if (t.A == 0) continue;
+            using (var br = new SolidBrush(t)) g.FillRectangle(br, r);
+        }
+    }
+
+    // The background used when there is no wallpaper: a deep gradient with a warm glow.
+    public static void DrawDefault(Graphics g, Size s)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var br = new LinearGradientBrush(new Rectangle(0, 0, s.Width, s.Height), Theme.GradTop, Theme.GradBottom, 55f))
+            g.FillRectangle(br, 0, 0, s.Width, s.Height);
+        using (var path = new GraphicsPath())
+        {
+            path.AddEllipse(s.Width * 0.30f, -s.Height * 0.55f, s.Width * 0.95f, s.Height * 1.25f);
+            using (var pb = new PathGradientBrush(path))
+            {
+                pb.CenterColor = Color.FromArgb(44, Theme.Accent);
+                pb.SurroundColors = new[] { Color.FromArgb(0, Theme.Accent) };
+                g.FillPath(pb, path);
+            }
+        }
+    }
+}
+
+// Transparent container: draws the wallpaper itself.
+class Surface : Panel, IBackdrop
+{
+    public Surface()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+    public virtual Color Tint { get { return Color.Transparent; } }
+    protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Paint(e.Graphics, this, true); }
+}
+
+class Sidebar : Surface
+{
+    public override Color Tint { get { return Theme.A(Theme.SideTint, Theme.Side); } }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        float k = g.DpiX / 96f;
+        var logo = new Rectangle((int)(18 * k), (int)(18 * k), (int)(42 * k), (int)(42 * k));
+        if (AppIcon.Image != null)
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(AppIcon.Image, logo);
+        }
+        else
+        {
+            Theme.FillGradient(g, logo, (int)(11 * k), Theme.Accent, Theme.AccentDark);
+            using (var f = new Font("Segoe UI", 15f, FontStyle.Bold))
+                TextRenderer.DrawText(g, "П", f, logo, Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+        using (var f = new Font("Segoe UI", 14f, FontStyle.Bold))
+            TextRenderer.DrawText(g, "Подручный", f, new Point((int)(68 * k), (int)(17 * k)), Theme.Text);
+        using (var f = new Font("Segoe UI", 8.5f))
+            TextRenderer.DrawText(g, "всё под одной клавишей", f, new Point((int)(69 * k), (int)(42 * k)), Theme.Muted);
+        using (var pen = new Pen(Theme.A(90, Theme.Line)))
+        {
+            g.DrawLine(pen, (int)(20 * k), (int)(78 * k), Width - (int)(20 * k), (int)(78 * k));
+            g.DrawLine(pen, (int)(20 * k), (int)(478 * k), Width - (int)(20 * k), (int)(478 * k));
+        }
+    }
+}
+
+// Rounded panel with a title; slightly see-through over a wallpaper.
+class Card : Panel, IBackdrop
+{
+    public Card()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        ForeColor = Theme.Text;
+    }
+    public Color Tint { get { return Theme.A(Theme.CardTint, Theme.Card); } }
+    protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Paint(e.Graphics, this, false); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        float k = g.DpiX / 96f;
+        Theme.Fill(g, ClientRectangle, (int)(14 * k), Tint);
+        Theme.Outline(g, ClientRectangle, (int)(14 * k), Theme.A(80, Theme.Line), 1f);
+        using (var bar = new SolidBrush(Theme.Accent)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.FillEllipse(bar, 20 * k, 22 * k, 7 * k, 7 * k); }
+        using (var f = new Font("Segoe UI", 11.5f, FontStyle.Bold))
+            TextRenderer.DrawText(g, Text, f, new Point((int)(34 * k), (int)(16 * k)), Theme.Text);
+    }
+}
+
+// Flat rounded button. Never takes focus, so autoclicked Space/Enter cannot press it.
+class RoundButton : Button
+{
+    Color? custom;
+    public bool Primary;      // accent button: always uses the current theme colour
+    // null/unset = field colour of the theme; Primary overrides it with the accent
+    public Color Color { get { return Primary ? Theme.Accent : (custom.HasValue ? custom.Value : Theme.Field); } set { custom = value; } }
+    public bool Cap;          // drawn as a keyboard key
+    public bool Nav, Active;  // sidebar item
+    public int IconKind = -1; // sidebar icon
+    public string Hint = "";  // hotkey shown in the sidebar
+    bool hover, down;
+    public RoundButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Cursor = Cursors.Hand;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        float k = g.DpiX / 96f;
+        Backdrop.Paint(g, this, false);
+        if (Cap) { Theme.KeyCap(g, ClientRectangle, Text, Font, ForeColor); return; }
+        if (Nav)
+        {
+            if (Active || hover) Theme.Fill(g, ClientRectangle, (int)(10 * k), Theme.A(Active ? 235 : 120, Theme.Card));
+            if (Active) Theme.Fill(g, new Rectangle(0, Height / 4, (int)(4 * k), Height / 2), (int)(2 * k), Theme.Accent);
+            int ic = (int)(20 * k), tx = (int)(16 * k);
+            if (IconKind >= 0)
+            {
+                Theme.Icon(g, IconKind, new Rectangle(tx, (Height - ic) / 2, ic, ic), Active ? Theme.Accent : Theme.Muted);
+                tx += ic + (int)(12 * k);
+            }
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(tx, 0, Width - tx - (Hint.Length > 0 ? (int)(50 * k) : (int)(8 * k)), Height),
+                Active ? Theme.Text : Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            if (Hint.Length > 0)
+                using (var f = new Font("Segoe UI", 8f))
+                    Theme.KeyCap(g, new Rectangle(Width - (int)(46 * k), (Height - (int)(22 * k)) / 2, (int)(36 * k), (int)(22 * k)), Hint, f, Active ? Theme.Accent : Theme.Muted);
+            return;
+        }
+        bool accent = Primary;
+        Color c = !Enabled ? Theme.Field : down ? ControlPaint.Dark(Color, 0.05f) : hover ? ControlPaint.Light(Color, 0.2f) : Color;
+        int radius = (int)(9 * k);
+        if (accent && Enabled) Theme.FillGradient(g, ClientRectangle, radius, ControlPaint.Light(c, 0.12f), ControlPaint.Dark(c, 0.04f));
+        else
+        {
+            Theme.Fill(g, ClientRectangle, radius, c);
+            if (Enabled) Theme.Outline(g, ClientRectangle, radius, Theme.A(70, Theme.Line), 1f);
+        }
+        Color fore = !Enabled ? Theme.Muted : c.GetBrightness() > 0.5f ? Theme.Ink : Theme.Text;
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, fore,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+}
+
+// On/off switch.
+class Toggle : CheckBox
+{
+    public Toggle()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+        AutoSize = false;
+        Cursor = Cursors.Hand;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Backdrop.Paint(e.Graphics, this, false);
+        int h = Height - 2, w = Width - 1;
+        Theme.Fill(e.Graphics, new Rectangle(0, 1, w, h), h / 2, Checked ? Theme.Accent : Theme.Line);
+        using (var b = new SolidBrush(Checked ? Theme.Ink : Theme.Text))
+            e.Graphics.FillEllipse(b, Checked ? w - h + 2 : 3, 4, h - 7, h - 7);
+    }
+}
+
+// Horizontal slider with an accent fill.
+class Slider : Control
+{
+    int min, max = 100, val;
+    bool drag;
+    public event EventHandler ValueChanged;
+    public event EventHandler Committed;   // mouse released
+
+    public Slider()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Cursor = Cursors.Hand;
+        Height = 28;
+    }
+    public int Minimum { get { return min; } set { min = value; Invalidate(); } }
+    public int Maximum { get { return max; } set { max = value; Invalidate(); } }
+    public int Value
+    {
+        get { return val; }
+        set
+        {
+            int v = Math.Max(min, Math.Min(max, value));
+            if (v == val) return;
+            val = v; Invalidate();
+            if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+        }
+    }
+    float Radius { get { return Height * 0.32f; } }
+    void SetFromX(int x)
+    {
+        float r = Radius;
+        double t = (x - r) / Math.Max(1.0, Width - 2 * r);
+        Value = min + (int)Math.Round(Math.Max(0, Math.Min(1, t)) * (max - min));
+    }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { drag = true; SetFromX(e.X); } base.OnMouseDown(e); }
+    protected override void OnMouseMove(MouseEventArgs e) { if (drag) SetFromX(e.X); base.OnMouseMove(e); }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (drag) { drag = false; if (Committed != null) Committed(this, EventArgs.Empty); }
+        base.OnMouseUp(e);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Backdrop.Paint(g, this, false);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float k = g.DpiX / 96f, r = Radius;
+        float th = 6 * k, cy = Height / 2f;
+        float t = max > min ? (val - min) / (float)(max - min) : 0f;
+        float x0 = r, x1 = Width - r, kx = x0 + (x1 - x0) * t;
+        using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, x0, cy - th / 2, x1 - x0, th);
+        using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, x0, cy - th / 2, Math.Max(0, kx - x0), th);
+        using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, kx - r, cy - r, r * 2, r * 2);
+        using (var pen = new Pen(Theme.Accent, 2f * k)) g.DrawEllipse(pen, kx - r + k, cy - r + k, r * 2 - 2 * k, r * 2 - 2 * k);
+    }
+}
+
+// Grid of wallpaper thumbnails. Tile 0 is "no wallpaper".
+class WallpaperList : Control
+{
+    public class Item { public string Path, Name; public WallKind Kind; public Bitmap Thumb; }
+    public readonly List<Item> Items = new List<Item>();
+    public event EventHandler SelectedChanged;
+    const int Cols = 4, VisibleRows = 2;
+    int selected, scroll, hot = -1;
+
+    public WallpaperList()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Cursor = Cursors.Hand;
+    }
+    public int Selected { get { return selected; } set { selected = value; EnsureVisible(); Invalidate(); } }
+    int Rows { get { return (Items.Count + Cols) / Cols; } }
+    int MaxScroll { get { return Math.Max(0, Rows - VisibleRows); } }
+    int Gap { get { return Math.Max(4, Height / 15); } }
+    int TileW { get { return (Width - Gap * (Cols - 1)) / Cols; } }
+    int TileH { get { return (Height - Gap * (VisibleRows - 1)) / VisibleRows; } }
+
+    void EnsureVisible()
+    {
+        int row = selected / Cols;
+        if (row < scroll) scroll = row;
+        if (row >= scroll + VisibleRows) scroll = row - VisibleRows + 1;
+        scroll = Math.Max(0, Math.Min(MaxScroll, scroll));
+    }
+    Rectangle TileRect(int i)
+    {
+        int row = i / Cols - scroll;
+        if (row < 0 || row >= VisibleRows) return Rectangle.Empty;
+        return new Rectangle((i % Cols) * (TileW + Gap), row * (TileH + Gap), TileW, TileH);
+    }
+    int HitTest(Point p)
+    {
+        for (int i = 0; i <= Items.Count; i++) { Rectangle r = TileRect(i); if (!r.IsEmpty && r.Contains(p)) return i; }
+        return -1;
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int h = HitTest(e.Location);
+        if (h != hot) { hot = h; Invalidate(); }
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            int i = HitTest(e.Location);
+            if (i >= 0 && i != selected)
+            {
+                selected = i; Invalidate();
+                if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
+            }
+        }
+        base.OnMouseDown(e);
+    }
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        int s = Math.Max(0, Math.Min(MaxScroll, scroll + (e.Delta < 0 ? 1 : -1)));
+        if (s != scroll) { scroll = s; hot = HitTest(PointToClient(Cursor.Position)); Invalidate(); }
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        float k = g.DpiX / 96f;
+        Backdrop.Paint(g, this, false);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var nameFont = new Font("Segoe UI", 8f))
+        using (var badgeFont = new Font("Segoe UI", 7f, FontStyle.Bold))
+        {
+            for (int i = 0; i <= Items.Count; i++)
+            {
+                Rectangle r = TileRect(i);
+                if (r.IsEmpty) continue;
+                int rad = (int)(9 * k);
+                string name = i == 0 ? "Без обоев" : Items[i - 1].Name;
+                using (var path = Theme.Round(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), rad))
+                {
+                    g.SetClip(path, CombineMode.Replace);
+                    if (i == 0)
+                    {
+                        using (var br = new LinearGradientBrush(r, Color.FromArgb(40, 43, 58), Color.FromArgb(18, 19, 26), 55f)) g.FillRectangle(br, r);
+                    }
+                    else if (Items[i - 1].Thumb != null) g.DrawImage(Items[i - 1].Thumb, r);
+                    else
+                    {
+                        using (var br = new LinearGradientBrush(r, Color.FromArgb(70, 54, 120), Color.FromArgb(26, 24, 52), 45f)) g.FillRectangle(br, r);
+                        float s = r.Height * 0.34f, cx = r.X + r.Width / 2f, cy = r.Y + r.Height * 0.42f;
+                        using (var b = new SolidBrush(Theme.A(210, Theme.Text)))
+                            g.FillPolygon(b, new[] { new PointF(cx - s * 0.35f, cy - s * 0.5f), new PointF(cx - s * 0.35f, cy + s * 0.5f), new PointF(cx + s * 0.6f, cy) });
+                    }
+                    var strip = new Rectangle(r.X, r.Bottom - (int)(22 * k), r.Width, (int)(22 * k));
+                    using (var br = new LinearGradientBrush(new Rectangle(strip.X, strip.Y - 1, strip.Width, strip.Height + 1), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(190, 6, 7, 11), 90f))
+                        g.FillRectangle(br, strip);
+                    TextRenderer.DrawText(g, name, nameFont, new Rectangle(strip.X + (int)(8 * k), strip.Y, strip.Width - (int)(12 * k), strip.Height), Color.White,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    g.ResetClip();
+                }
+                if (i > 0 && Items[i - 1].Kind != WallKind.Image)
+                {
+                    string tag = Items[i - 1].Kind == WallKind.Gif ? "GIF" : "ВИДЕО";
+                    Size ts = TextRenderer.MeasureText(tag, badgeFont, new Size(200, 40), TextFormatFlags.NoPadding);
+                    var br2 = new Rectangle(r.X + (int)(7 * k), r.Y + (int)(7 * k), ts.Width + (int)(10 * k), ts.Height + (int)(4 * k));
+                    Theme.Fill(g, br2, br2.Height / 2, Theme.Accent);
+                    TextRenderer.DrawText(g, tag, badgeFont, br2, Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+                if (i == selected)
+                {
+                    Theme.Outline(g, r, rad, Theme.Accent, 2.5f * k);
+                    var dot = new Rectangle(r.Right - (int)(26 * k), r.Y + (int)(6 * k), (int)(20 * k), (int)(20 * k));
+                    using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, dot);
+                    using (var pen = new Pen(Theme.Ink, 2f * k))
+                        g.DrawLines(pen, new[] { new PointF(dot.X + dot.Width * 0.27f, dot.Y + dot.Height * 0.52f), new PointF(dot.X + dot.Width * 0.44f, dot.Y + dot.Height * 0.69f), new PointF(dot.X + dot.Width * 0.74f, dot.Y + dot.Height * 0.32f) });
+                }
+                else if (i == hot) Theme.Outline(g, r, rad, Theme.A(200, Theme.Muted), 1.5f * k);
+                else Theme.Outline(g, r, rad, Theme.A(90, Theme.Line), 1f);
+            }
+        }
+        if (MaxScroll > 0)
+        {
+            float trackH = Height, thumbH = Math.Max(20 * k, trackH * VisibleRows / Rows);
+            float y = (trackH - thumbH) * scroll / MaxScroll;
+            using (var b = new SolidBrush(Theme.A(150, Theme.Muted))) g.FillRectangle(b, Width - 4 * k, y, 3 * k, thumbH);
+        }
+    }
+}
+
+// Dark drop-down list: draws its own field and a chevron instead of the white system button.
+class FlatCombo : ComboBox
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct PAINTSTRUCT
+    {
+        public IntPtr hdc; public int fErase; public int left, top, right, bottom; public int fRestore, fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] reserved;
+    }
+    [DllImport("user32.dll")] static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT ps);
+    [DllImport("user32.dll")] static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT ps);
+
+    bool hover;
+    public FlatCombo()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        Cursor = Cursors.Hand;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnDropDown(EventArgs e) { base.OnDropDown(e); Invalidate(); }
+    protected override void OnDropDownClosed(EventArgs e) { base.OnDropDownClosed(e); Invalidate(); }
+    protected override void OnSelectedIndexChanged(EventArgs e) { base.OnSelectedIndexChanged(e); Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x14) { m.Result = (IntPtr)1; return; }   // WM_ERASEBKGND
+        if (m.Msg == 0x0F)                                      // WM_PAINT: draw everything ourselves
+        {
+            bool ok = false;
+            try
+            {
+                PAINTSTRUCT ps;
+                IntPtr dc = BeginPaint(m.HWnd, out ps);
+                try { using (var g = Graphics.FromHdc(dc)) Draw(g); ok = true; }
+                finally { EndPaint(m.HWnd, ref ps); }
+            }
+            catch (Exception) { }   // if anything goes wrong, fall back to the standard drawing below
+            if (ok) { m.Result = IntPtr.Zero; return; }
+        }
+        base.WndProc(ref m);
+    }
+
+    void Draw(Graphics screen)
+    {
+        int w = Math.Max(1, ClientSize.Width), h = Math.Max(1, ClientSize.Height);
+        float k = screen.DpiX / 96f;
+        int cs = Math.Min(h - (int)(10 * k), (int)(26 * k));
+        var chip = new Rectangle(w - cs - (int)(6 * k), (h - cs) / 2, cs, cs);
+        string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? Items[SelectedIndex].ToString() : "";
+        using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+        {
+            using (var g = Graphics.FromImage(bmp))
+            {
+                Backdrop.Paint(g, this, false);
+                bool open = DroppedDown, lit = Enabled && (hover || open || Focused);
+                var box = new Rectangle(0, 0, w, h);
+                int rad = (int)(9 * k);
+                Color fill = !Enabled ? Theme.A(140, Theme.Field) : open ? ControlPaint.Light(Theme.Field, 0.12f) : hover ? ControlPaint.Light(Theme.Field, 0.18f) : Theme.Field;
+                Theme.Fill(g, box, rad, fill);
+                Theme.Outline(g, box, rad, lit ? Theme.A(open || Focused ? 255 : 170, Theme.Accent) : Theme.A(90, Theme.Line), 1f);
+
+                Theme.Fill(g, chip, (int)(7 * k), Theme.A(open ? 80 : lit ? 55 : 32, Theme.Accent));
+                float cx = chip.X + chip.Width / 2f, cy = chip.Y + chip.Height / 2f, a = chip.Width * 0.20f;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var pen = new Pen(lit ? Theme.Accent : Theme.Muted, 2f * k))
+                {
+                    pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+                    float d = a * 0.5f;
+                    if (open) g.DrawLines(pen, new[] { new PointF(cx - a, cy + d), new PointF(cx, cy - d), new PointF(cx + a, cy + d) });
+                    else g.DrawLines(pen, new[] { new PointF(cx - a, cy - d), new PointF(cx, cy + d), new PointF(cx + a, cy - d) });
+                }
+            }
+            screen.DrawImageUnscaled(bmp, 0, 0);
+        }
+        // the text goes straight onto the window surface: only there Windows can smooth it (ClearType)
+        TextRenderer.DrawText(screen, text, Font, new Rectangle((int)(12 * k), 0, chip.X - (int)(18 * k), h), Enabled ? Theme.Text : Theme.Muted,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+}
+
+// Pill-shaped switch between a few sub-pages.
+class Segmented : Control
+{
+    public string[] Items = new string[0];
+    public event EventHandler Changed;   // the person clicked another item
+    int selected, hot = -1;
+
+    public Segmented()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Cursor = Cursors.Hand;
+    }
+    public int Selected { get { return selected; } set { selected = value; Invalidate(); } }
+    Rectangle Cell(int i) { int w = Width / Math.Max(1, Items.Length); return new Rectangle(i * w, 0, i == Items.Length - 1 ? Width - i * w : w, Height); }
+    int HitTest(Point p) { for (int i = 0; i < Items.Length; i++) if (Cell(i).Contains(p)) return i; return -1; }
+    protected override void OnMouseMove(MouseEventArgs e) { int h = HitTest(e.Location); if (h != hot) { hot = h; Invalidate(); } base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        int i = HitTest(e.Location);
+        if (e.Button == MouseButtons.Left && i >= 0 && i != selected) { selected = i; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
+        base.OnMouseDown(e);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        float k = g.DpiX / 96f;
+        Backdrop.Paint(g, this, false);
+        int rad = (int)(10 * k);
+        Theme.Fill(g, ClientRectangle, rad, Theme.A(Backdrop.Active ? 205 : 255, Theme.Card));
+        Theme.Outline(g, ClientRectangle, rad, Theme.A(80, Theme.Line), 1f);
+        for (int i = 0; i < Items.Length; i++)
+        {
+            Rectangle c = Cell(i);
+            bool on = i == selected;
+            if (on)
+            {
+                var pill = new Rectangle(c.X + (int)(3 * k), c.Y + (int)(3 * k), c.Width - (int)(6 * k), c.Height - (int)(6 * k));
+                Theme.FillGradient(g, pill, (int)(8 * k), ControlPaint.Light(Theme.Accent, 0.10f), ControlPaint.Dark(Theme.Accent, 0.04f));
+            }
+            TextRenderer.DrawText(g, Items[i], Font, c, on ? Theme.Ink : (i == hot ? Theme.Text : Theme.Muted),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+}
+
+// Row of colour dots: ready themes and, at the end, "own colour".
+class ThemePicker : Control
+{
+    public event Action<int> Picked;   // item clicked (the owner decides whether to accept it)
+    public event Action<int> Hot;      // item under the mouse, -1 when none
+    public Color Custom = Color.FromArgb(120, 160, 255);
+    int selected, hot = -1;
+
+    public ThemePicker()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+        Cursor = Cursors.Hand;
+    }
+    public int Selected { get { return selected; } set { selected = value; Invalidate(); } }
+    int Count { get { return Theme.Presets.Length + 1; } }
+    int CellW { get { return Math.Max(1, Width / Count); } }
+    int HitTest(Point p) { int i = p.X / CellW; return p.X >= 0 && i < Count ? i : -1; }
+    Rectangle Dot(int i, float k)
+    {
+        int d = Math.Min((int)(32 * k), CellW - (int)(10 * k)), cw = CellW;
+        return new Rectangle(i * cw + (cw - d) / 2, (Height - d) / 2, d, d);
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int h = HitTest(e.Location);
+        if (h != hot) { hot = h; Invalidate(); if (Hot != null) Hot(h); }
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); if (Hot != null) Hot(-1); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        int i = HitTest(e.Location);
+        if (e.Button == MouseButtons.Left && i >= 0 && Picked != null) Picked(i);
+        base.OnMouseDown(e);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        float k = g.DpiX / 96f;
+        Backdrop.Paint(g, this, false);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int own = Theme.Presets.Length;
+        for (int i = 0; i < Count; i++)
+        {
+            Rectangle r = Dot(i, k);
+            Color c = i < own ? Theme.Presets[i].Accent : Custom;
+            bool rainbow = i == own && selected != own;
+            if (rainbow)
+            {
+                using (var br = new LinearGradientBrush(r, Color.Red, Color.Magenta, 45f))
+                {
+                    br.InterpolationColors = new ColorBlend
+                    {
+                        Colors = new[] { Color.FromArgb(255, 107, 107), Color.FromArgb(255, 203, 77), Color.FromArgb(95, 214, 130), Color.FromArgb(77, 208, 225), Color.FromArgb(110, 140, 255), Color.FromArgb(210, 110, 240) },
+                        Positions = new[] { 0f, 0.2f, 0.4f, 0.6f, 0.8f, 1f }
+                    };
+                    g.FillEllipse(br, r);
+                }
+                using (var pen = new Pen(Color.White, 2f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, a = r.Width * 0.2f;
+                    g.DrawLine(pen, cx - a, cy, cx + a, cy); g.DrawLine(pen, cx, cy - a, cx, cy + a);
+                }
+            }
+            else using (var b = new SolidBrush(c)) g.FillEllipse(b, r);
+
+            if (i == selected)
+            {
+                var ring = r; ring.Inflate((int)(4 * k), (int)(4 * k));
+                using (var pen = new Pen(Theme.Text, 2f * k)) g.DrawEllipse(pen, ring);
+                using (var pen = new Pen(c.GetBrightness() > 0.55f ? Color.FromArgb(20, 22, 28) : Color.White, 2.2f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    g.DrawLines(pen, new[] { new PointF(r.X + r.Width * 0.29f, r.Y + r.Height * 0.53f), new PointF(r.X + r.Width * 0.44f, r.Y + r.Height * 0.68f), new PointF(r.X + r.Width * 0.72f, r.Y + r.Height * 0.34f) });
+            }
+            else if (i == hot)
+            {
+                var ring = r; ring.Inflate((int)(3 * k), (int)(3 * k));
+                using (var pen = new Pen(Theme.A(170, Theme.Muted), 1.5f * k)) g.DrawEllipse(pen, ring);
+            }
+        }
+    }
+}
+
+// Small sidebar-style icon used in lists.
+class IconBox : Control
+{
+    public int Kind;
+    public IconBox()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Backdrop.Paint(e.Graphics, this, false);
+        Theme.Icon(e.Graphics, Kind, new Rectangle(0, 0, Width, Height), Theme.Accent);
+    }
+}
+
+// The program icon: built-in one (embedded appicon.png) or a picture chosen by the person in Settings.
+static class AppIcon
+{
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+    static readonly string CustomPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCHelper", "icon.png");
+    static Icon icon;
+    public static Bitmap Image;   // 256 x 256, transparent corners
+    public static bool IsCustom { get { return File.Exists(CustomPath); } }
+
+    // any picture -> square 256 px bitmap (kept in proportion, centred)
+    static Bitmap Fit(Image src)
+    {
+        var bmp = new Bitmap(256, 256, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.SmoothingMode = SmoothingMode.HighQuality;
+            float s = Math.Min(256f / src.Width, 256f / src.Height);
+            float w = src.Width * s, h = src.Height * s;
+            g.DrawImage(src, (256 - w) / 2f, (256 - h) / 2f, w, h);
+        }
+        return bmp;
+    }
+
+    public static void Load()
+    {
+        Bitmap bmp = null;
+        try
+        {
+            if (File.Exists(CustomPath))
+                using (var ms = new MemoryStream(File.ReadAllBytes(CustomPath)))
+                using (var src = new Bitmap(ms)) bmp = Fit(src);
+        }
+        catch (Exception) { bmp = null; }
+        if (bmp == null)
+        {
+            try
+            {
+                using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Podruchny.appicon.png"))
+                    if (s != null) using (var src = new Bitmap(s)) bmp = Fit(src);
+            }
+            catch (Exception) { bmp = null; }
+        }
+        if (bmp == null) return;
+        if (Image != null) Image.Dispose();
+        Image = bmp;
+        try
+        {
+            using (var small = new Bitmap(48, 48, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(Image, 0, 0, 48, 48); }
+                IntPtr h = small.GetHicon();
+                try { var old = icon; icon = (Icon)Icon.FromHandle(h).Clone(); if (old != null) old.Dispose(); }
+                finally { DestroyIcon(h); }
+            }
+        }
+        catch (Exception) { }
+    }
+
+    // throws when the file is not a picture
+    public static void SetCustom(string file)
+    {
+        using (var ms = new MemoryStream(File.ReadAllBytes(file)))
+        using (var src = new Bitmap(ms))
+        using (var fit = Fit(src))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(CustomPath));
+            fit.Save(CustomPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        Load();
+    }
+    public static void Reset()
+    {
+        try { File.Delete(CustomPath); } catch (Exception) { }
+        Load();
+    }
+    public static void Apply(Form f) { if (icon != null) f.Icon = icon; }
+}
+
+// Shows the current program icon.
+class IconPreview : Control
+{
+    public IconPreview()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, false);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Backdrop.Paint(g, this, false);
+        if (AppIcon.Image == null) return;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(AppIcon.Image, new Rectangle(0, 0, Width, Height));
+    }
+}

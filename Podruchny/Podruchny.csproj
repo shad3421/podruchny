@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{A9D33D58-9D8E-4E4F-9C12-3A54B40C2E71}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Podruchny</RootNamespace>
+    <AssemblyName>Podruchny</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <LangVersion>5</LangVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+    <Optimize>true</Optimize>
+    <OutputPath>bin\\Release\\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <OutputPath>bin\\Debug\\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Podruchny.cs" />
+    <Compile Include="UiKit.cs" />
+    <Compile Include="Wallpaper.cs" />
+    <Compile Include="Updater.cs" />
+    <Compile Include="Version.cs" />
+    <None Include="music_recognizer.py" />
+    <None Include="packages.config" />
+    <Content Include="icon.ico" />
+    <Content Include="Podruchny.exe.config" />
+    <EmbeddedResource Include="music_recognizer.exe">
+      <LogicalName>Podruchny.music_recognizer.exe</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="appicon.png">
+      <LogicalName>Podruchny.appicon.png</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
+</Project>
