@@ -380,12 +380,12 @@ class MainForm : Form
     string currentCoverUrl = "";
     bool recognizingMusic;
     System.Windows.Forms.Timer trackRevealTimer;
-    int trackRevealStep;
+    Stopwatch trackRevealClock;
     Point[] trackRevealTargets;
     Panel buildPage;
     Panel pageTranslate, pageTools, pageHapp, pageMusic, pageSettings, pageCursor;
     RoundButton navTranslate, navTools, navHapp, navMusic, navSettings, navCursor;
-    System.Windows.Forms.Timer pageAnimTimer; int pageAnimStep; Panel animatingPage; Label cursorStatus;
+    System.Windows.Forms.Timer pageAnimTimer; Stopwatch pageAnimClock; Panel animatingPage; Label cursorStatus;
     Label trackTitle, trackArtist;
 
     // wallpapers and appearance
@@ -670,20 +670,37 @@ class MainForm : Form
         pageTranslate.Visible = page == pageTranslate; pageTools.Visible = page == pageTools; pageHapp.Visible = page == pageHapp;
         pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings; pageCursor.Visible = page == pageCursor;
         foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) { b.Active = b == selected; b.Invalidate(); }
-        // Мягкое появление страницы: небольшой сдвиг и плавное ускорение/замедление.
-        if (pageAnimTimer == null) { pageAnimTimer = new System.Windows.Forms.Timer(); pageAnimTimer.Interval = 16; pageAnimTimer.Tick += AnimatePageTick; }
-        pageAnimTimer.Stop(); animatingPage = page; pageAnimStep = 0; page.Left = 254; pageAnimTimer.Start();
+        // Анимация привязана ко времени, а не к количеству кадров: при кратких
+        // задержках UI скорость не скачет и движение остаётся равномерным.
+        if (pageAnimTimer == null)
+        {
+            pageAnimTimer = new System.Windows.Forms.Timer();
+            pageAnimTimer.Interval = 10;
+            pageAnimTimer.Tick += AnimatePageTick;
+        }
+        pageAnimTimer.Stop();
+        animatingPage = page;
+        page.Left = 258;
+        pageAnimClock = Stopwatch.StartNew();
+        pageAnimTimer.Start();
     }
     void AnimatePageTick(object sender, EventArgs e)
     {
         if (animatingPage == null) { pageAnimTimer.Stop(); return; }
-        pageAnimStep += 1;
-        float t = Math.Min(1f, pageAnimStep / 28f);
-        // Более длинная ease-out анимация с мягким затуханием скорости.
-        float inv = 1f - t;
-        float eased = 1f - inv * inv * inv * inv;
-        animatingPage.Left = 240 + (int)Math.Round(14 * (1f - eased));
-        if (pageAnimStep >= 28) { animatingPage.Left = 240; animatingPage = null; pageAnimTimer.Stop(); }
+        const double duration = 420.0;
+        double t = Math.Min(1.0, pageAnimClock.Elapsed.TotalMilliseconds / duration);
+        // Quintic ease-in-out: мягкий разгон и такое же мягкое торможение.
+        double eased = t < 0.5
+            ? 16.0 * t * t * t * t * t
+            : 1.0 - Math.Pow(-2.0 * t + 2.0, 5.0) / 2.0;
+        animatingPage.Left = 240 + (int)Math.Round(18.0 * (1.0 - eased));
+        if (t >= 1.0)
+        {
+            animatingPage.Left = 240;
+            animatingPage = null;
+            pageAnimTimer.Stop();
+            pageAnimClock = null;
+        }
     }
     void ShowTranslatePage() { ActivatePage(pageTranslate, navTranslate); }
     void ShowToolsPage() { ActivatePage(pageTools, navTools); }
@@ -1531,30 +1548,36 @@ class MainForm : Form
         for (int i = 0; i < controls.Length; i++)
         {
             trackRevealTargets[i] = controls[i].Location;
-            controls[i].Location = new Point(controls[i].Left, controls[i].Top + 14);
+            controls[i].Location = new Point(controls[i].Left, controls[i].Top + 16);
         }
-        trackRevealStep = 0;
         if (trackRevealTimer == null)
         {
             trackRevealTimer = new System.Windows.Forms.Timer();
-            trackRevealTimer.Interval = 16;
+            trackRevealTimer.Interval = 10;
             trackRevealTimer.Tick += (sender, args) =>
             {
                 Control[] moving = new Control[] { trackCover, trackTitle, trackArtist, copyTrackButton };
-                trackRevealStep++;
-                double t = Math.Min(1.0, trackRevealStep / 20.0);
-                // Плавное появление без резкого старта и остановки.
-                double eased = t * t * (3.0 - 2.0 * t);
+                double t = Math.Min(1.0, trackRevealClock.Elapsed.TotalMilliseconds / 360.0);
+                double eased = t < 0.5
+                    ? 16.0 * t * t * t * t * t
+                    : 1.0 - Math.Pow(-2.0 * t + 2.0, 5.0) / 2.0;
                 for (int i = 0; i < moving.Length; i++)
                 {
                     if (moving[i] == null || moving[i].IsDisposed) continue;
-                    int y = trackRevealTargets[i].Y + (int)Math.Round(14 * (1.0 - eased));
+                    int y = trackRevealTargets[i].Y + (int)Math.Round(16.0 * (1.0 - eased));
                     moving[i].Location = new Point(trackRevealTargets[i].X, y);
                 }
-                if (trackRevealStep >= 20) trackRevealTimer.Stop();
+                if (t >= 1.0)
+                {
+                    for (int i = 0; i < moving.Length; i++)
+                        if (moving[i] != null && !moving[i].IsDisposed) moving[i].Location = trackRevealTargets[i];
+                    trackRevealTimer.Stop();
+                    trackRevealClock = null;
+                }
             };
         }
         trackRevealTimer.Stop();
+        trackRevealClock = Stopwatch.StartNew();
         trackRevealTimer.Start();
     }
 
@@ -1656,6 +1679,7 @@ class MainForm : Form
         CloseOverlay(); StopClicker(); Unregister(); Save_();
         wall.Dispose();
         if (trackRevealTimer != null) { trackRevealTimer.Stop(); trackRevealTimer.Dispose(); }
+        if (pageAnimTimer != null) { pageAnimTimer.Stop(); pageAnimTimer.Dispose(); }
         if (trackCover != null && trackCover.Image != null) trackCover.Image.Dispose();
         base.OnFormClosing(e);
     }
