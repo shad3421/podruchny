@@ -447,7 +447,9 @@ class Card : Panel, IBackdrop
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         ForeColor = Theme.Text;
     }
-    public Color Tint { get { return Theme.A(Theme.CardTint, Theme.Card); } }
+    // верхний предел непрозрачности поверх обоев (255 = как у остальных карточек); меньше число — светлее фон
+    public int MaxAlpha = 255;
+    public Color Tint { get { return Theme.A(Backdrop.Active ? Math.Min(Theme.CardTint, MaxAlpha) : Theme.CardTint, Theme.Card); } }
     protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Paint(e.Graphics, this, false); }
     protected override void OnPaint(PaintEventArgs e)
     {

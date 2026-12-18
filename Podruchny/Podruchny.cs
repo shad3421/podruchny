@@ -356,7 +356,7 @@ static class CursorNative
 
 class MainForm : Form
 {
-    const int HK_TRANSLATE = 1, HK_CLICK = 2, HK_HAPP = 3, HK_MUSIC = 4, HK_ESC = 5;
+    const int HK_TRANSLATE = 1, HK_CLICK = 2, HK_MUSIC = 4, HK_ESC = 5;   // номер 3 свободен (раньше Happ)
     Overlay overlay;
     readonly string cfgPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCHelper", "settings.ini");
     readonly Dictionary<string, string> cfg = new Dictionary<string, string>();
@@ -383,8 +383,8 @@ class MainForm : Form
     Stopwatch trackRevealClock;
     Point[] trackRevealTargets;
     Panel buildPage;
-    Panel pageTranslate, pageTools, pageHapp, pageMusic, pageSettings, pageCursor;
-    RoundButton navTranslate, navTools, navHapp, navMusic, navSettings, navCursor;
+    Panel pageTranslate, pageTools, pageMusic, pageSettings, pageCursor;
+    RoundButton navTranslate, navTools, navMusic, navSettings, navCursor;
     Label cursorStatus;
     Label trackTitle, trackArtist;
 
@@ -408,9 +408,10 @@ class MainForm : Form
     Panel setLook, setWall, setTabs, setUpd, currentPage;
     NotifyIcon tray; ContextMenuStrip trayMenu; ToolStripMenuItem trayClickerItem; Toggle trayToggle; bool exiting, trayHintShown;
     SoundWave musicWave; Label updVersion, updStatus; RoundButton updCheck, updInstall; Toggle updAuto; ProgressBar updBar; UpdateInfo updFound;
-    readonly bool[] tabOn = { true, true, true, true };           // translate, autoclicker, music, Happ
+    readonly bool[] tabOn = { true, true, true, true };           // translate, autoclicker, music, cursors
     readonly Toggle[] tabToggle = new Toggle[4];
-    static readonly int[] TabHk = { HK_TRANSLATE, HK_CLICK, HK_MUSIC, HK_HAPP };
+    static readonly int[] TabHk = { HK_TRANSLATE, HK_CLICK, HK_MUSIC, -1 };   // у «Курсоров» горячей клавиши нет
+    static string TabKey(int i) { return i == 3 ? "tabcur" : "tab" + i; }
     int dimSetting = 35, glassSetting = 16;
     bool animSetting = true;
 
@@ -448,8 +449,7 @@ class MainForm : Form
         navTranslate = Nav(sidebar, "Перевод экрана", 108, 0, ShowTranslatePage);
         navTools = Nav(sidebar, "Автокликер", 158, 1, ShowToolsPage);
         navMusic = Nav(sidebar, "Музыка", 208, 2, ShowMusicPage);
-        navHapp = Nav(sidebar, "Happ", 258, 3, ShowHappPage);
-        navCursor = Nav(sidebar, "Курсоры", 308, 5, ShowCursorPage);
+        navCursor = Nav(sidebar, "Курсоры", 258, 5, ShowCursorPage);
         navSettings = Nav(sidebar, "Настройки", 540, 4, ShowSettingsPage);
         sidebar.Controls.Add(new Label { Text = "Все горячие клавиши", Left = 20, Top = 666, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
         sidebar.Controls.Add(new Label { Text = "Версия " + Updater.CurrentText, Left = 20, Top = 630, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
@@ -459,10 +459,9 @@ class MainForm : Form
 
         pageTranslate = NewPage();
         pageTools = NewPage();
-        pageHapp = NewPage();
         pageMusic = NewPage();
         pageSettings = NewPage(); pageCursor = NewPage();
-        Controls.Add(pageTranslate); Controls.Add(pageTools); Controls.Add(pageHapp); Controls.Add(pageMusic); Controls.Add(pageSettings); Controls.Add(pageCursor);
+        Controls.Add(pageTranslate); Controls.Add(pageTools); Controls.Add(pageMusic); Controls.Add(pageSettings); Controls.Add(pageCursor);
 
         // Экран перевода
         buildPage = pageTranslate;
@@ -497,6 +496,7 @@ class MainForm : Form
         Header(pageMusic, "Музыка", "Распознай композицию, которая сейчас играет на компьютере");
 
         var musicCard = Section("Распознавание музыки", 104, 300);
+        musicCard.MaxAlpha = 105;   // светлее подложка под кнопкой: обои лучше просвечивают
         recognizeButton = Btn(musicCard, "Распознать музыку (12 секунд)", 20, 48, 260, RecognizePcMusic);
         recognizeButton.Primary = true; recognizeButton.Height = 42;
 
@@ -512,13 +512,6 @@ class MainForm : Form
         musicCard.Controls.Add(trackArtist);
         copyTrackButton = Btn(musicCard, "Копировать", 190, 224, 150, CopyRecognizedTrack);
         copyTrackButton.Height = 40; copyTrackButton.Enabled = false; copyTrackButton.Visible = false;
-                // Happ
-        buildPage = pageHapp;
-        Header(pageHapp, "Happ", "Запуск приложения одной клавишей");
-        var g3 = Section("Запуск", 104, 128);
-        var run = Btn(g3, "Запустить Happ", 20, 60, 492, LaunchHapp); run.Primary = true; run.Height = 44;
-        var path = Btn(g3, "Указать путь", 524, 60, 160, () => PickHapp()); path.Height = 44;
-        var k3 = Section("Горячая клавиша", 248, 108); HotRow(k3, HK_HAPP, 56);
 
         // Установка курсоров — отдельная вкладка.
         buildPage = pageCursor;
@@ -595,9 +588,9 @@ class MainForm : Form
         // --- Вкладки: что показывать в боковом меню
         buildPage = setTabs;
         var gt = Section("Вкладки в боковом меню", 0, 276);
-        string[] tabNames = { "Перевод экрана", "Автокликер", "Музыка", "Happ" };
-        string[] tabInfo = { "Перевод текста с экрана", "Нажимает кнопку мыши или клавишу", "Узнаёт песню, которая играет на компьютере", "Запуск Happ одной клавишей" };
-        int[] tabIcon = { 0, 1, 2, 3 };
+        string[] tabNames = { "Перевод экрана", "Автокликер", "Музыка", "Курсоры" };
+        string[] tabInfo = { "Перевод текста с экрана", "Нажимает кнопку мыши или клавишу", "Узнаёт песню, которая играет на компьютере", "Установка своего курсора Windows" };
+        int[] tabIcon = { 0, 1, 2, 5 };
         for (int i = 0; i < 4; i++)
         {
             int y = 54 + i * 54, idx = i;
@@ -669,15 +662,14 @@ class MainForm : Form
         bool same = currentPage == page && page.Visible;   // повторный клик по той же вкладке не перезапускает анимацию
         currentPage = page;
         page.Left = 240;
-        pageTranslate.Visible = page == pageTranslate; pageTools.Visible = page == pageTools; pageHapp.Visible = page == pageHapp;
+        pageTranslate.Visible = page == pageTranslate; pageTools.Visible = page == pageTools;
         pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings; pageCursor.Visible = page == pageCursor;
-        foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) b.Active = b == selected;
+        foreach (var b in new[] { navTranslate, navTools, navMusic, navCursor, navSettings }) b.Active = b == selected;
         // карточки страницы по очереди всплывают на место (см. Entrance в UiKit.cs)
         if (!same) Entrance.Play(page);
     }
     void ShowTranslatePage() { ActivatePage(pageTranslate, navTranslate); }
     void ShowToolsPage() { ActivatePage(pageTools, navTools); }
-    void ShowHappPage() { ActivatePage(pageHapp, navHapp); }
     void ShowMusicPage() { ActivatePage(pageMusic, navMusic); }
     void ShowCursorPage() { ActivatePage(pageCursor, navCursor); }
     void ShowSettingsPage()
@@ -695,7 +687,7 @@ class MainForm : Form
     }
     void ShowFirstVisible()
     {
-        if (tabOn[0]) ShowTranslatePage(); else if (tabOn[1]) ShowToolsPage(); else if (tabOn[2]) ShowMusicPage(); else if (tabOn[3]) ShowHappPage();
+        if (tabOn[0]) ShowTranslatePage(); else if (tabOn[1]) ShowToolsPage(); else if (tabOn[2]) ShowMusicPage(); else if (tabOn[3]) ShowCursorPage();
         else ShowSettingsPage();
     }
 
@@ -812,7 +804,6 @@ class MainForm : Form
         trayClickerItem = TrayItem("Включить автокликер", () => ToggleClicker());
         trayMenu.Items.Add(trayClickerItem);
         trayMenu.Items.Add(TrayItem("Распознать музыку", () => { ShowFromTray(); ShowMusicPage(); RecognizePcMusic(); }));
-        trayMenu.Items.Add(TrayItem("Запустить Happ", () => LaunchHapp()));
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add(TrayItem("Проверить обновления", () => { ShowFromTray(); ShowSettingsPage(); ShowSettingsTab(3); CheckUpdates(true); }));
         trayMenu.Items.Add(TrayItem("Выход", () => { exiting = true; Close(); }));
@@ -971,8 +962,8 @@ class MainForm : Form
     // show/hide sidebar items and close the gaps
     void ApplyTabs()
     {
-        RoundButton[] navs = { navTranslate, navTools, navMusic, navHapp };
-        Panel[] pages = { pageTranslate, pageTools, pageMusic, pageHapp };
+        RoundButton[] navs = { navTranslate, navTools, navMusic, navCursor };
+        Panel[] pages = { pageTranslate, pageTools, pageMusic, pageCursor };
         float sc = navTranslate.Height / 42f;   // 1 before the window is scaled, the DPI factor afterwards
         int y = 108;
         for (int i = 0; i < 4; i++)
@@ -1194,9 +1185,8 @@ class MainForm : Form
         target = Unpack(Get("target", ""), new Target { Mouse = 1 });
         hot[HK_TRANSLATE] = Unpack(Get("hk1", ""), new Target { Vk = (int)Keys.F8 });
         hot[HK_CLICK] = Unpack(Get("hk2", ""), new Target { Vk = (int)Keys.F6 });
-        hot[HK_HAPP] = Unpack(Get("hk3", ""), new Target { Vk = (int)Keys.F9 });
         hot[HK_MUSIC] = Unpack(Get("hk4", ""), new Target { Vk = (int)Keys.F7 });
-        for (int i = 1; i <= 4; i++) on[i] = Get("on" + i, "1") == "1";
+        for (int i = 1; i <= 4; i++) on[i] = Get("on" + i, "1") == "1";   // 3 не используется
         int n;
         dimSetting = int.TryParse(Get("dim", "35"), out n) ? Math.Max(0, Math.Min(85, n)) : 35;
         glassSetting = int.TryParse(Get("glass", "16"), out n) ? Math.Max(0, Math.Min(70, n)) : 16;
@@ -1205,14 +1195,14 @@ class MainForm : Form
         int rgb;
         if (int.TryParse(Get("color", ""), System.Globalization.NumberStyles.HexNumber, null, out rgb))
             customColor = Color.FromArgb(unchecked((int)0xFF000000) | (rgb & 0xFFFFFF));
-        for (int i = 0; i < 4; i++) tabOn[i] = Get("tab" + i, "1") == "1";
+        for (int i = 0; i < 4; i++) tabOn[i] = Get(TabKey(i), "1") == "1";
     }
     void Save_()
     {
         try
         {
             cfg["target"] = Pack(target);
-            for (int i = 1; i <= 4; i++) { cfg["hk" + i] = Pack(hot[i]); cfg["on" + i] = on[i] ? "1" : "0"; }
+            for (int i = 1; i <= 4; i++) { if (hot[i] == null) continue; cfg["hk" + i] = Pack(hot[i]); cfg["on" + i] = on[i] ? "1" : "0"; }
             cfg["master"] = master.Checked ? "1" : "0";
             cfg["interval"] = ((int)interval.Value).ToString();
             cfg["from"] = from.SelectedIndex.ToString();
@@ -1222,7 +1212,8 @@ class MainForm : Form
             cfg["anim"] = animSetting ? "1" : "0";
             cfg["theme"] = themeIndex.ToString();
             cfg["color"] = (customColor.ToArgb() & 0xFFFFFF).ToString("X6");
-            for (int i = 0; i < 4; i++) cfg["tab" + i] = tabOn[i] ? "1" : "0";
+            for (int i = 0; i < 4; i++) cfg[TabKey(i)] = tabOn[i] ? "1" : "0";
+            cfg.Remove("happ"); cfg.Remove("hk3"); cfg.Remove("on3");
             if (updAuto != null) cfg["autoupdate"] = updAuto.Checked ? "1" : "0";
             if (trayToggle != null) cfg["tray"] = trayToggle.Checked ? "1" : "0";
             var lines = new List<string>();
@@ -1244,8 +1235,8 @@ class MainForm : Form
             hotBtn[i].ForeColor = active ? Theme.Text : Theme.Muted;
             hotBtn[i].Invalidate();
         }
-        RoundButton[] navs = { navTranslate, navTools, navHapp, navMusic };
-        int[] ids = { HK_TRANSLATE, HK_CLICK, HK_HAPP, HK_MUSIC };
+        RoundButton[] navs = { navTranslate, navTools, navMusic };
+        int[] ids = { HK_TRANSLATE, HK_CLICK, HK_MUSIC };
         for (int n = 0; n < navs.Length; n++)
         {
             if (navs[n] == null) continue;
@@ -1283,7 +1274,6 @@ class MainForm : Form
             int id = (int)m.WParam;
             if (id == HK_TRANSLATE) DoTranslate();
             else if (id == HK_CLICK) ToggleClicker();
-            else if (id == HK_HAPP) LaunchHapp();
             else if (id == HK_MUSIC) RecognizePcMusic();
             else if (id == HK_ESC) CloseOverlay();
         }
@@ -1589,53 +1579,6 @@ class MainForm : Form
                 else status.Text = "Трек найден. Не удалось загрузить обложку, проверь интернет.";
             }));
         });
-    }
-
-    // ---------- Happ ----------
-    void LaunchHapp()
-    {
-        string p = Get("happ", "");
-        if (p == "" || !File.Exists(p)) p = FindHapp();
-        if (p == null) { if (!PickHapp()) return; p = Get("happ", ""); }
-        try
-        {
-            Process.Start(new ProcessStartInfo(p) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(p) });
-            cfg["happ"] = p; status.Text = "Happ запущен: " + p; Refresh_(); Save_();
-        }
-        catch (Exception ex) { status.Text = "Не удалось запустить Happ: " + ex.Message; }
-    }
-    bool PickHapp()
-    {
-        using (var d = new OpenFileDialog { Title = "Где находится Happ?", Filter = "Программы и ярлыки|*.exe;*.lnk", DereferenceLinks = false })
-        {
-            if (d.ShowDialog(this) != DialogResult.OK) return false;
-            cfg["happ"] = d.FileName; status.Text = "Путь к Happ: " + d.FileName; Refresh_(); Save_(); return true;
-        }
-    }
-    static string FindHapp()
-    {
-        foreach (var root in new[] { Environment.GetEnvironmentVariable("ProgramW6432"), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) })
-        {
-            if (string.IsNullOrEmpty(root)) continue;
-            foreach (var rel in new[] { @"FlyFrogLLC\Happ\Happ.exe", @"Happ\Happ.exe", @"Programs\Happ\Happ.exe" })
-            { string p = Path.Combine(root, rel); if (File.Exists(p)) return p; }
-        }
-        // Start menu and desktop shortcuts
-        foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
-        {
-            var list = new List<string> { Environment.GetFolderPath(folder) };
-            string common = folder == Environment.SpecialFolder.Programs
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\Windows\Start Menu\Programs")
-                : Path.Combine(Environment.GetEnvironmentVariable("PUBLIC") ?? "", "Desktop");
-            list.Add(common);
-            foreach (var dir in list)
-            {
-                try { var f = Directory.GetFiles(dir, "Happ.lnk", SearchOption.AllDirectories); if (f.Length > 0) return f[0]; }
-                catch { }
-            }
-        }
-        return null;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
