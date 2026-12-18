@@ -293,7 +293,7 @@ class Sidebar : Surface
         using (var pen = new Pen(Theme.A(90, Theme.Line)))
         {
             g.DrawLine(pen, (int)(20 * k), (int)(78 * k), Width - (int)(20 * k), (int)(78 * k));
-            g.DrawLine(pen, (int)(20 * k), (int)(478 * k), Width - (int)(20 * k), (int)(478 * k));
+            g.DrawLine(pen, (int)(20 * k), Height - (int)(112 * k), Width - (int)(20 * k), Height - (int)(112 * k));
         }
     }
 }

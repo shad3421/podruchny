@@ -423,20 +423,22 @@ class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
-        ClientSize = new Size(880, 600);
+        ClientSize = new Size(1020, 720);
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         AllowDrop = true;
 
-        var sidebar = new Sidebar { Left = 0, Top = 0, Width = 220, Height = 600 };
+        var sidebar = new Sidebar { Left = 0, Top = 0, Width = 240, Height = 720 };
         Controls.Add(sidebar);
-        navTranslate = Nav(sidebar, "Перевод экрана", 98, 0, ShowTranslatePage);
-        navTools = Nav(sidebar, "Автокликер", 146, 1, ShowToolsPage);
-        navMusic = Nav(sidebar, "Музыка", 194, 2, ShowMusicPage);
-        navHapp = Nav(sidebar, "Happ", 242, 3, ShowHappPage);
-        navSettings = Nav(sidebar, "Настройки", 490, 4, ShowSettingsPage);
-        sidebar.Controls.Add(new Label { Text = "Все горячие клавиши", Left = 20, Top = 556, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
-        master = new Toggle { Left = 160, Top = 553, Width = 44, Height = 24, Checked = Get("master", "1") == "1" };
+        sidebar.Controls.Add(new Label { Text = "РАЗДЕЛЫ", Left = 20, Top = 84, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = new Font("Segoe UI", 8f, FontStyle.Bold) });
+        navTranslate = Nav(sidebar, "Перевод экрана", 108, 0, ShowTranslatePage);
+        navTools = Nav(sidebar, "Автокликер", 158, 1, ShowToolsPage);
+        navMusic = Nav(sidebar, "Музыка", 208, 2, ShowMusicPage);
+        navHapp = Nav(sidebar, "Happ", 258, 3, ShowHappPage);
+        navSettings = Nav(sidebar, "Настройки", 540, 4, ShowSettingsPage);
+        sidebar.Controls.Add(new Label { Text = "Все горячие клавиши", Left = 20, Top = 666, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
+        sidebar.Controls.Add(new Label { Text = "Версия " + Updater.CurrentText, Left = 20, Top = 630, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
+        master = new Toggle { Left = 180, Top = 663, Width = 44, Height = 24, Checked = Get("master", "1") == "1" };
         sidebar.Controls.Add(master);
         master.CheckedChanged += (s, e) => HotkeysChanged();
 
@@ -455,7 +457,7 @@ class MainForm : Form
         from = Combo(g1, 200, 56, new[] { "Английский|en-US", "Русский|ru-RU", "Как в Windows|auto" }, Get("from", "0"));
         Lbl(g1, "Переводить на", 20, 100);
         to = Combo(g1, 200, 96, new[] { "Русский|ru", "Английский|en" }, Get("to", "0"));
-        var tr = Btn(g1, "Выделить область и перевести", 20, 150, 564, DoTranslate); tr.Primary = true; tr.Height = 48;
+        var tr = Btn(g1, "Выделить область и перевести", 20, 150, 684, DoTranslate); tr.Primary = true; tr.Height = 48;
         var k1 = Section("Горячая клавиша", 352, 108); HotRow(k1, HK_TRANSLATE, 56);
         Note(pageTranslate, "Клик по переводу или Esc закрывает его. Правый клик копирует текст.", 476);
 
@@ -466,12 +468,12 @@ class MainForm : Form
         Lbl(g2, "Что нажимать", 20, 60);
         targetBtn = Btn(g2, "", 200, 54, 384, ChooseTarget);
         Lbl(g2, "Интервал, мс", 20, 100);
-        interval = new NumericUpDown { Left = 200, Top = 96, Width = 384, Minimum = 10, Maximum = 3600000,
+        interval = new NumericUpDown { Left = 200, Top = 96, Width = 504, Minimum = 10, Maximum = 3600000,
             BackColor = Theme.Field, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
         int ms; if (!int.TryParse(Get("interval", "100"), out ms)) ms = 100;
         interval.Value = Math.Max(10, Math.Min(3600000, ms));
         g2.Controls.Add(interval);
-        clickBtn = Btn(g2, "Старт", 20, 150, 564, ToggleClicker); clickBtn.Height = 48;
+        clickBtn = Btn(g2, "Старт", 20, 150, 684, ToggleClicker); clickBtn.Height = 48;
         var k2 = Section("Горячая клавиша", 352, 108); HotRow(k2, HK_CLICK, 56);
 
         // Музыка: только распознавание, обложка и копирование результата.
@@ -483,15 +485,15 @@ class MainForm : Form
         recognizeButton = Btn(musicCard, "Распознать музыку (12 секунд)", 20, 48, 260, RecognizePcMusic);
         recognizeButton.Primary = true; recognizeButton.Height = 42;
 
-        musicWave = new SoundWave { Left = 20, Top = 100, Width = 564, Height = 190 };
+        musicWave = new SoundWave { Left = 20, Top = 100, Width = 684, Height = 190 };
         musicCard.Controls.Add(musicWave);
 
         // Результат полностью скрыт до успешного распознавания.
         trackCover = new PictureBox { Left = 20, Top = 108, Width = 150, Height = 150, BackColor = Theme.Field, SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle, Visible = false };
         musicCard.Controls.Add(trackCover);
-        trackTitle = new Label { Left = 190, Top = 112, Width = 390, Height = 56, Text = "", ForeColor = Theme.Text, BackColor = Color.Transparent, Font = new Font("Segoe UI", 14f, FontStyle.Bold), AutoEllipsis = true, Visible = false };
+        trackTitle = new Label { Left = 190, Top = 112, Width = 510, Height = 56, Text = "", ForeColor = Theme.Text, BackColor = Color.Transparent, Font = new Font("Segoe UI", 14f, FontStyle.Bold), AutoEllipsis = true, Visible = false };
         musicCard.Controls.Add(trackTitle);
-        trackArtist = new Label { Left = 190, Top = 174, Width = 390, Height = 44, Text = "", ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = new Font("Segoe UI", 10f), AutoEllipsis = true, Visible = false };
+        trackArtist = new Label { Left = 190, Top = 174, Width = 510, Height = 44, Text = "", ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = new Font("Segoe UI", 10f), AutoEllipsis = true, Visible = false };
         musicCard.Controls.Add(trackArtist);
         copyTrackButton = Btn(musicCard, "Копировать", 190, 224, 150, CopyRecognizedTrack);
         copyTrackButton.Height = 40; copyTrackButton.Enabled = false; copyTrackButton.Visible = false;
@@ -499,14 +501,14 @@ class MainForm : Form
         buildPage = pageHapp;
         Header(pageHapp, "Happ", "Запуск приложения одной клавишей");
         var g3 = Section("Запуск", 104, 128);
-        var run = Btn(g3, "Запустить Happ", 20, 60, 392, LaunchHapp); run.Primary = true; run.Height = 44;
-        var path = Btn(g3, "Указать путь", 424, 60, 160, () => PickHapp()); path.Height = 44;
+        var run = Btn(g3, "Запустить Happ", 20, 60, 492, LaunchHapp); run.Primary = true; run.Height = 44;
+        var path = Btn(g3, "Указать путь", 524, 60, 160, () => PickHapp()); path.Height = 44;
         var k3 = Section("Горячая клавиша", 248, 108); HotRow(k3, HK_HAPP, 56);
 
         // Настройки
         buildPage = pageSettings;
         Header(pageSettings, "Настройки", "Оформление программы и список вкладок");
-        settingsTabs = new Segmented { Left = 28, Top = 98, Width = 560, Height = 34, Items = new[] { "Оформление", "Обои", "Вкладки", "Обновления" } };
+        settingsTabs = new Segmented { Left = 28, Top = 98, Width = 680, Height = 38, Items = new[] { "Оформление", "Обои", "Вкладки", "Обновления" } };
         settingsTabs.Changed += (s, e) => ShowSettingsTab(settingsTabs.Selected);
         pageSettings.Controls.Add(settingsTabs);
         setLook = NewSub(); setWall = NewSub(); setTabs = NewSub(); setUpd = NewSub();
@@ -514,7 +516,7 @@ class MainForm : Form
         // --- Оформление: цвет и прозрачность
         buildPage = setLook;
         var gc = Section("Цвет интерфейса", 0, 130);
-        themePicker = new ThemePicker { Left = 20, Top = 48, Width = 564, Height = 44, Custom = customColor, Selected = themeIndex };
+        themePicker = new ThemePicker { Left = 20, Top = 48, Width = 664, Height = 44, Custom = customColor, Selected = themeIndex };
         themePicker.Picked += ThemePicked;
         themePicker.Hot += i => themeName.Text = "Тема: " + Theme.ThemeName(i >= 0 ? i : themeIndex);
         gc.Controls.Add(themePicker);
@@ -523,16 +525,16 @@ class MainForm : Form
 
         var ga = Section("Оформление", 140, 166);
         Lbl(ga, "Затемнение обоев", 20, 60);
-        dimSlider = new Slider { Left = 200, Top = 56, Width = 330, Minimum = 0, Maximum = 85 };
+        dimSlider = new Slider { Left = 200, Top = 56, Width = 430, Minimum = 0, Maximum = 85 };
         dimSlider.Value = dimSetting;
-        dimValue = new Label { Left = 538, Top = 60, Width = 46, Height = 20, Text = dimSetting + "%", TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Text, BackColor = Color.Transparent };
+        dimValue = new Label { Left = 638, Top = 60, Width = 46, Height = 20, Text = dimSetting + "%", TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Text, BackColor = Color.Transparent };
         dimSlider.ValueChanged += (s, e) => { dimSetting = dimSlider.Value; dimValue.Text = dimSetting + "%"; wall.Dim = dimSetting; };
         dimSlider.Committed += (s, e) => Save_();
         ga.Controls.Add(dimSlider); ga.Controls.Add(dimValue);
         Lbl(ga, "Прозрачность панелей", 20, 96);
-        glassSlider = new Slider { Left = 200, Top = 92, Width = 330, Minimum = 0, Maximum = 70 };
+        glassSlider = new Slider { Left = 200, Top = 92, Width = 430, Minimum = 0, Maximum = 70 };
         glassSlider.Value = glassSetting;
-        glassValue = new Label { Left = 538, Top = 96, Width = 46, Height = 20, Text = glassSetting + "%", TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Text, BackColor = Color.Transparent };
+        glassValue = new Label { Left = 638, Top = 96, Width = 46, Height = 20, Text = glassSetting + "%", TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Text, BackColor = Color.Transparent };
         glassSlider.ValueChanged += (s, e) =>
         {
             glassSetting = glassSlider.Value; glassValue.Text = glassSetting + "%";
@@ -557,12 +559,12 @@ class MainForm : Form
         var gw = Section("Обои", 0, 268);
         gw.Controls.Add(new Label { Text = "Картинки, GIF и видео. Файлы можно перетащить в окно", Left = 244, Top = 14, Width = 340, Height = 24,
             TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = new Font("Segoe UI", 8.5f) });
-        wallList = new WallpaperList { Left = 20, Top = 50, Width = 564, Height = 154 };
+        wallList = new WallpaperList { Left = 20, Top = 50, Width = 664, Height = 154 };
         wallList.SelectedChanged += (s, e) => WallpaperPicked();
         gw.Controls.Add(wallList);
         var add = Btn(gw, "Добавить обои…", 20, 214, 250, AddWallpapers); add.Primary = true; add.Height = 38;
         wallRemove = Btn(gw, "Удалить", 282, 214, 130, RemoveWallpaper); wallRemove.Height = 38; wallRemove.Enabled = false;
-        var folder = Btn(gw, "Открыть папку", 424, 214, 160, OpenWallFolder); folder.Height = 38;
+        var folder = Btn(gw, "Открыть папку", 524, 214, 160, OpenWallFolder); folder.Height = 38;
 
         // --- Вкладки: что показывать в боковом меню
         buildPage = setTabs;
@@ -576,7 +578,7 @@ class MainForm : Form
             gt.Controls.Add(new IconBox { Kind = tabIcon[i], Left = 20, Top = y + 7, Width = 22, Height = 22 });
             gt.Controls.Add(new Label { Text = tabNames[i], Left = 56, Top = y, AutoSize = true, UseMnemonic = false, ForeColor = Theme.Text, BackColor = Color.Transparent, Font = new Font("Segoe UI", 10.5f) });
             gt.Controls.Add(new Label { Text = tabInfo[i], Left = 56, Top = y + 24, AutoSize = true, UseMnemonic = false, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = new Font("Segoe UI", 8.5f) });
-            tabToggle[i] = new Toggle { Left = 540, Top = y + 6, Width = 44, Height = 24, Checked = tabOn[i] };
+            tabToggle[i] = new Toggle { Left = 640, Top = y + 6, Width = 44, Height = 24, Checked = tabOn[i] };
             tabToggle[i].CheckedChanged += (s, e) => TabToggled(idx);
             gt.Controls.Add(tabToggle[i]);
         }
@@ -589,19 +591,19 @@ class MainForm : Form
         Lbl(gu, "Установленная версия", 20, 52);
         updVersion = new Label { Left = 220, Top = 52, AutoSize = true, Text = Updater.CurrentText, ForeColor = Theme.Text, BackColor = Color.Transparent };
         gu.Controls.Add(updVersion);
-        updStatus = new Label { Left = 20, Top = 84, Width = 564, Height = 22, Text = "Нажмите «Проверить», чтобы узнать о новой версии.", ForeColor = Theme.Muted, BackColor = Color.Transparent, AutoEllipsis = true };
+        updStatus = new Label { Left = 20, Top = 84, Width = 664, Height = 22, Text = "Нажмите «Проверить», чтобы узнать о новой версии.", ForeColor = Theme.Muted, BackColor = Color.Transparent, AutoEllipsis = true };
         gu.Controls.Add(updStatus);
-        updBar = new ProgressBar { Left = 20, Top = 112, Width = 564, Height = 8, Visible = false };
+        updBar = new ProgressBar { Left = 20, Top = 112, Width = 664, Height = 8, Visible = false };
         gu.Controls.Add(updBar);
         updCheck = Btn(gu, "Проверить обновления", 20, 134, 230, () => CheckUpdates(true));
         updInstall = Btn(gu, "Скачать и установить", 262, 134, 230, InstallUpdate); updInstall.Primary = true; updInstall.Enabled = false;
         var gp = Section("Поведение", 200, 112);
         Lbl(gp, "Проверять обновления при запуске", 20, 36);
-        updAuto = new Toggle { Left = 540, Top = 32, Width = 44, Height = 24, Checked = Get("autoupdate", "1") == "1" };
+        updAuto = new Toggle { Left = 640, Top = 32, Width = 44, Height = 24, Checked = Get("autoupdate", "1") == "1" };
         updAuto.CheckedChanged += (s, e) => Save_();
         gp.Controls.Add(updAuto);
         Lbl(gp, "При закрытии окна прятать в трей (рядом с часами)", 20, 72);
-        trayToggle = new Toggle { Left = 540, Top = 68, Width = 44, Height = 24, Checked = Get("tray", "1") == "1" };
+        trayToggle = new Toggle { Left = 640, Top = 68, Width = 44, Height = 24, Checked = Get("tray", "1") == "1" };
         trayToggle.CheckedChanged += (s, e) => Save_();
         gp.Controls.Add(trayToggle);
         BuildTray();
@@ -614,7 +616,7 @@ class MainForm : Form
             delay.Start();
         }
 
-        status = new Label { Left = 254, Top = 570, Width = 600, Height = 20, Text = "Готово", ForeColor = Theme.Muted, BackColor = Color.Transparent, AutoEllipsis = true };
+        status = new Label { Left = 274, Top = 686, Width = 700, Height = 20, Text = "Готово", ForeColor = Theme.Muted, BackColor = Color.Transparent, AutoEllipsis = true };
         Controls.Add(status);
         HookDrop(this);
         ShowFirstVisible();
@@ -622,9 +624,9 @@ class MainForm : Form
     }
 
     // ---------- layout helpers ----------
-    Panel NewPage() { return new Surface { Left = 220, Top = 0, Width = 660, Height = 560, Visible = false }; }
+    Panel NewPage() { return new Surface { Left = 240, Top = 0, Width = 780, Height = 680, Visible = false }; }
     // sub-page of the settings page, below the segmented switch
-    Panel NewSub() { var p = new Surface { Left = 0, Top = 140, Width = 660, Height = 420, Visible = false }; pageSettings.Controls.Add(p); return p; }
+    Panel NewSub() { var p = new Surface { Left = 0, Top = 140, Width = 780, Height = 520, Visible = false }; pageSettings.Controls.Add(p); return p; }
     void Header(Panel page, string title, string subtitle)
     {
         page.Controls.Add(new Label { Text = title, Left = 28, Top = 20, AutoSize = true, Font = new Font("Segoe UI", 19f, FontStyle.Bold), ForeColor = Theme.Text, BackColor = Color.Transparent });
@@ -632,7 +634,7 @@ class MainForm : Form
     }
     RoundButton Nav(Panel parent, string caption, int y, int icon, Action action)
     {
-        var b = new RoundButton { Text = caption, Nav = true, IconKind = icon, Left = 10, Top = y, Width = 200, Height = 42 };
+        var b = new RoundButton { Text = caption, Nav = true, IconKind = icon, Left = 10, Top = y, Width = 220, Height = 42 };
         b.Click += (s, e) => action(); parent.Controls.Add(b); return b;
     }
     void ActivatePage(Panel page, RoundButton selected)
@@ -836,7 +838,7 @@ class MainForm : Form
         RoundButton[] navs = { navTranslate, navTools, navMusic, navHapp };
         Panel[] pages = { pageTranslate, pageTools, pageMusic, pageHapp };
         float sc = navTranslate.Height / 42f;   // 1 before the window is scaled, the DPI factor afterwards
-        int y = 98;
+        int y = 108;
         for (int i = 0; i < 4; i++)
         {
             navs[i].Visible = tabOn[i];
@@ -846,7 +848,7 @@ class MainForm : Form
             if (!tabOn[i] && currentPage == pages[i]) { ShowFirstVisible(); break; }
     }
 
-    Card Section(string t, int top, int h) { var c = new Card { Text = t, Left = 28, Top = top, Width = 604, Height = h }; buildPage.Controls.Add(c); return c; }
+    Card Section(string t, int top, int h) { var c = new Card { Text = t, Left = 28, Top = top, Width = 724, Height = h }; buildPage.Controls.Add(c); return c; }
     void Note(Control p, string t, int y) { p.Controls.Add(new Label { Text = t, Left = 31, Top = y, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent }); }
     void Lbl(Control p, string t, int x, int y) { p.Controls.Add(new Label { Text = t, Left = x, Top = y, AutoSize = true, UseMnemonic = false, BackColor = Color.Transparent, ForeColor = Theme.Muted }); }
     RoundButton Btn(Control p, string t, int x, int y, int w, Action a)
@@ -867,10 +869,10 @@ class MainForm : Form
     void HotRow(Control p, int id, int y)
     {
         Lbl(p, "Нажмите на клавишу, чтобы сменить", 20, y + 8);
-        hotBtn[id] = Btn(p, "", 424, y, 96, () => Rebind(id));
+        hotBtn[id] = Btn(p, "", 524, y, 96, () => Rebind(id));
         hotBtn[id].Cap = true;
         hotBtn[id].Height = 36;
-        toggle[id] = Switch(p, 540, y + 6, on[id]);
+        toggle[id] = Switch(p, 640, y + 6, on[id]);
     }
     void HotkeysChanged()
     {
@@ -883,7 +885,7 @@ class MainForm : Form
     }
     ComboBox Combo(Control p, int x, int y, string[] items, string index)
     {
-        var c = new FlatCombo { Left = x, Top = y, Width = 384, Height = 30, BackColor = Theme.Field, ForeColor = Theme.Text };
+        var c = new FlatCombo { Left = x, Top = y, Width = 484, Height = 30, BackColor = Theme.Field, ForeColor = Theme.Text };
         foreach (var i in items) c.Items.Add(i.Split(new char[] { '|' })[0]);
         var codes = new string[items.Length];
         for (int n = 0; n < items.Length; n++) codes[n] = items[n].Split(new char[] { '|' })[1];
@@ -903,11 +905,11 @@ class MainForm : Form
         base.OnPaint(e);
         var g = e.Graphics;
         float k = g.DpiX / 96f;
-        int x = (int)(220 * k), y = (int)(560 * k);
+        int x = (int)(240 * k), y = (int)(680 * k);
         using (var b = new SolidBrush(Color.FromArgb(Backdrop.Active ? 150 : 70, 8, 9, 13)))
             g.FillRectangle(b, x, y, ClientSize.Width - x, ClientSize.Height - y);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, 236 * k, 576 * k, 8 * k, 8 * k);
+        using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, 256 * k, 696 * k, 8 * k, 8 * k);
     }
     protected override void OnLoad(EventArgs e)
     {
