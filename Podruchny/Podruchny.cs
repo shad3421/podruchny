@@ -392,6 +392,7 @@ class MainForm : Form
     Label themeName;
     Segmented settingsTabs;
     Panel setLook, setWall, setTabs, setUpd, currentPage;
+    NotifyIcon tray; ContextMenuStrip trayMenu; ToolStripMenuItem trayClickerItem; Toggle trayToggle; bool exiting, trayHintShown;
     SoundWave musicWave; Label updVersion, updStatus; RoundButton updCheck, updInstall; Toggle updAuto; ProgressBar updBar; UpdateInfo updFound;
     readonly bool[] tabOn = { true, true, true, true };           // translate, autoclicker, music, Happ
     readonly Toggle[] tabToggle = new Toggle[4];
@@ -594,11 +595,16 @@ class MainForm : Form
         gu.Controls.Add(updBar);
         updCheck = Btn(gu, "Проверить обновления", 20, 134, 230, () => CheckUpdates(true));
         updInstall = Btn(gu, "Скачать и установить", 262, 134, 230, InstallUpdate); updInstall.Primary = true; updInstall.Enabled = false;
-        var gp = Section("Автоматически", 200, 72);
+        var gp = Section("Поведение", 200, 112);
         Lbl(gp, "Проверять обновления при запуске", 20, 36);
         updAuto = new Toggle { Left = 540, Top = 32, Width = 44, Height = 24, Checked = Get("autoupdate", "1") == "1" };
         updAuto.CheckedChanged += (s, e) => Save_();
         gp.Controls.Add(updAuto);
+        Lbl(gp, "При закрытии окна прятать в трей (рядом с часами)", 20, 72);
+        trayToggle = new Toggle { Left = 540, Top = 68, Width = 44, Height = 24, Checked = Get("tray", "1") == "1" };
+        trayToggle.CheckedChanged += (s, e) => Save_();
+        gp.Controls.Add(trayToggle);
+        BuildTray();
         ShowSettingsTab(0);
         ApplyTabs();
         if (updAuto.Checked)
@@ -654,6 +660,45 @@ class MainForm : Form
     {
         if (tabOn[0]) ShowTranslatePage(); else if (tabOn[1]) ShowToolsPage(); else if (tabOn[2]) ShowMusicPage(); else if (tabOn[3]) ShowHappPage();
         else ShowSettingsPage();
+    }
+
+    // ---------- значок в трее ----------
+    void BuildTray()
+    {
+        trayMenu = new ContextMenuStrip { Font = new Font("Segoe UI", 9.5f), ShowImageMargin = false, Renderer = new ToolStripProfessionalRenderer(new DarkMenuColors()) { RoundedEdges = false } };
+        var open = new ToolStripMenuItem("Открыть Подручного") { Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+        open.Click += (s, e) => ShowFromTray();
+        trayMenu.Items.Add(open);
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add(TrayItem("Перевести текст с экрана", () => DoTranslate()));
+        trayClickerItem = TrayItem("Включить автокликер", () => ToggleClicker());
+        trayMenu.Items.Add(trayClickerItem);
+        trayMenu.Items.Add(TrayItem("Распознать музыку", () => { ShowFromTray(); ShowMusicPage(); RecognizePcMusic(); }));
+        trayMenu.Items.Add(TrayItem("Запустить Happ", () => LaunchHapp()));
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add(TrayItem("Проверить обновления", () => { ShowFromTray(); ShowSettingsPage(); ShowSettingsTab(3); CheckUpdates(true); }));
+        trayMenu.Items.Add(TrayItem("Выход", () => { exiting = true; Close(); }));
+        trayMenu.Opening += (s, e) =>
+        {
+            trayMenu.BackColor = Theme.Card; trayMenu.ForeColor = Theme.Text;
+            trayClickerItem.Text = clicking ? "Выключить автокликер" : "Включить автокликер";
+        };
+        tray = new NotifyIcon { Text = "Подручный", ContextMenuStrip = trayMenu, Visible = true };
+        if (Icon != null) tray.Icon = Icon;
+        tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); };
+    }
+    ToolStripMenuItem TrayItem(string text, Action a)
+    {
+        var it = new ToolStripMenuItem(text);
+        it.Click += (s, e) => a();
+        return it;
+    }
+    void ShowFromTray()
+    {
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        wall.Resume();
+        Activate(); BringToFront();
     }
 
     // ---------- обновления ----------
@@ -720,6 +765,7 @@ class MainForm : Form
     void IconChanged(string message)
     {
         AppIcon.Apply(this);
+        if (tray != null && Icon != null) tray.Icon = Icon;
         iconReset.Enabled = AppIcon.IsCustom;
         Invalidate(true);
         status.Text = message;
@@ -1040,6 +1086,7 @@ class MainForm : Form
             cfg["color"] = (customColor.ToArgb() & 0xFFFFFF).ToString("X6");
             for (int i = 0; i < 4; i++) cfg["tab" + i] = tabOn[i] ? "1" : "0";
             if (updAuto != null) cfg["autoupdate"] = updAuto.Checked ? "1" : "0";
+            if (trayToggle != null) cfg["tray"] = trayToggle.Checked ? "1" : "0";
             var lines = new List<string>();
             foreach (var kv in cfg) lines.Add(kv.Key + "=" + kv.Value);
             Directory.CreateDirectory(Path.GetDirectoryName(cfgPath));
@@ -1449,6 +1496,18 @@ class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (!exiting && e.CloseReason == CloseReason.UserClosing && trayToggle != null && trayToggle.Checked && tray != null)
+        {
+            e.Cancel = true;
+            Hide(); wall.Pause(); Save_();
+            if (!trayHintShown)
+            {
+                trayHintShown = true;
+                tray.ShowBalloonTip(3000, "Подручный работает в трее", "Горячие клавиши продолжают работать. Значок — рядом с часами; правый клик — меню, «Выход» — закрыть совсем.", ToolTipIcon.Info);
+            }
+            return;
+        }
+        if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
         CloseOverlay(); StopClicker(); Unregister(); Save_();
         wall.Dispose();
         if (trackRevealTimer != null) { trackRevealTimer.Stop(); trackRevealTimer.Dispose(); }
@@ -1463,8 +1522,17 @@ class MainForm : Form
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (s, e) => Report(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (s, e) => Report(e.ExceptionObject as Exception);
-        try { Start(); }
-        catch (Exception ex) { Report(ex); }
+        bool first;
+        using (var mutex = new Mutex(true, "Podruchny_SingleInstance_" + Environment.UserName, out first))
+        {
+            if (!first)
+            {
+                MessageBox.Show("Подручный уже запущен. Он в трее — значок рядом с часами (если не виден, нажмите стрелку ^).", "Подручный");
+                return;
+            }
+            try { Start(); }
+            catch (Exception ex) { Report(ex); }
+        }
     }
 
     static void Start()

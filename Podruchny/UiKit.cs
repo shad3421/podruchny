@@ -1025,3 +1025,20 @@ class SoundWave : Control
             g.DrawString(caption, f, b, new RectangleF(0, Height - 24, Width, 22), sf);
     }
 }
+
+// Тёмное меню значка в трее: цвета берутся из текущей темы программы.
+class DarkMenuColors : ProfessionalColorTable
+{
+    public DarkMenuColors() { UseSystemColors = false; }
+    public override Color ToolStripDropDownBackground { get { return Theme.Card; } }
+    public override Color ImageMarginGradientBegin { get { return Theme.Card; } }
+    public override Color ImageMarginGradientMiddle { get { return Theme.Card; } }
+    public override Color ImageMarginGradientEnd { get { return Theme.Card; } }
+    public override Color MenuBorder { get { return Theme.Line; } }
+    public override Color MenuItemBorder { get { return Theme.Accent; } }
+    public override Color MenuItemSelected { get { return Theme.Field; } }
+    public override Color MenuItemSelectedGradientBegin { get { return Theme.Field; } }
+    public override Color MenuItemSelectedGradientEnd { get { return Theme.Field; } }
+    public override Color SeparatorDark { get { return Theme.Line; } }
+    public override Color SeparatorLight { get { return Theme.Line; } }
+}

@@ -79,7 +79,7 @@ static class Updater
                             info.Url = Convert.ToString(d["browser_download_url"]);
                     }
                 info.Ok = true;
-                info.Newer = v > new Version(Current.Major, Current.Minor, Current.Build) && info.Url != "";
+                info.Newer = new Version(v.Major, v.Minor, v.Build) > new Version(Current.Major, Current.Minor, Current.Build) && info.Url != "";
             }
             catch (WebException ex)
             {
