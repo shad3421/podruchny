@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Подручный")]
 [assembly: System.Reflection.AssemblyProduct("Подручный")]
@@ -341,6 +342,17 @@ try {
     }
 }
 
+static class CursorNative
+{
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint winIni);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
+    public static void Apply()
+    {
+        SystemParametersInfo(0x0057, 0, IntPtr.Zero, 0x0002 | 0x0001);
+        IntPtr result; SendMessageTimeout(new IntPtr(0xffff), 0x001A, UIntPtr.Zero, "Control Panel\\Cursors", 2, 1000, out result);
+    }
+}
+
 class MainForm : Form
 {
     const int HK_TRANSLATE = 1, HK_CLICK = 2, HK_HAPP = 3, HK_MUSIC = 4, HK_ESC = 5;
@@ -370,8 +382,9 @@ class MainForm : Form
     int trackRevealStep;
     Point[] trackRevealTargets;
     Panel buildPage;
-    Panel pageTranslate, pageTools, pageHapp, pageMusic, pageSettings;
-    RoundButton navTranslate, navTools, navHapp, navMusic, navSettings;
+    Panel pageTranslate, pageTools, pageHapp, pageMusic, pageSettings, pageCursor;
+    RoundButton navTranslate, navTools, navHapp, navMusic, navSettings, navCursor;
+    System.Windows.Forms.Timer pageAnimTimer; int pageAnimStep; Panel animatingPage; Label cursorStatus;
     Label trackTitle, trackArtist;
 
     // wallpapers and appearance
@@ -435,6 +448,7 @@ class MainForm : Form
         navTools = Nav(sidebar, "Автокликер", 158, 1, ShowToolsPage);
         navMusic = Nav(sidebar, "Музыка", 208, 2, ShowMusicPage);
         navHapp = Nav(sidebar, "Happ", 258, 3, ShowHappPage);
+        navCursor = Nav(sidebar, "Курсоры", 308, 4, ShowCursorPage);
         navSettings = Nav(sidebar, "Настройки", 540, 4, ShowSettingsPage);
         sidebar.Controls.Add(new Label { Text = "Все горячие клавиши", Left = 20, Top = 666, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
         sidebar.Controls.Add(new Label { Text = "Версия " + Updater.CurrentText, Left = 20, Top = 630, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
@@ -446,8 +460,8 @@ class MainForm : Form
         pageTools = NewPage();
         pageHapp = NewPage();
         pageMusic = NewPage();
-        pageSettings = NewPage();
-        Controls.Add(pageTranslate); Controls.Add(pageTools); Controls.Add(pageHapp); Controls.Add(pageMusic); Controls.Add(pageSettings);
+        pageSettings = NewPage(); pageCursor = NewPage();
+        Controls.Add(pageTranslate); Controls.Add(pageTools); Controls.Add(pageHapp); Controls.Add(pageMusic); Controls.Add(pageSettings); Controls.Add(pageCursor);
 
         // Экран перевода
         buildPage = pageTranslate;
@@ -504,6 +518,16 @@ class MainForm : Form
         var run = Btn(g3, "Запустить Happ", 20, 60, 492, LaunchHapp); run.Primary = true; run.Height = 44;
         var path = Btn(g3, "Указать путь", 524, 60, 160, () => PickHapp()); path.Height = 44;
         var k3 = Section("Горячая клавиша", 248, 108); HotRow(k3, HK_HAPP, 56);
+
+        // Установка курсоров — отдельная вкладка.
+        buildPage = pageCursor;
+        Header(pageCursor, "Установка курсоров", "Установите собственный курсор Windows из файла .cur или .ani");
+        var cursorCard = Section("Курсор Windows", 104, 220);
+        cursorStatus = new Label { Left = 20, Top = 55, Width = 680, Height = 48, Text = "Выберите файл курсора (.cur или .ani).\r\nФайл будет скопирован в папку программы пользователя.", ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9.5f) };
+        cursorCard.Controls.Add(cursorStatus);
+        var chooseCursor = Btn(cursorCard, "Выбрать и установить курсор", 20, 118, 330, InstallCursor); chooseCursor.Primary = true; chooseCursor.Height = 44;
+        var restoreCursor = Btn(cursorCard, "Вернуть стандартный", 370, 118, 314, RestoreCursor); restoreCursor.Height = 44;
+        Note(pageCursor, "Поддерживаются статические и анимированные курсоры Windows. Изменение применяется для текущего пользователя.", 350);
 
         // Настройки
         buildPage = pageSettings;
@@ -639,15 +663,28 @@ class MainForm : Form
     }
     void ActivatePage(Panel page, RoundButton selected)
     {
+        if (page == null) return;
         currentPage = page;
         pageTranslate.Visible = page == pageTranslate; pageTools.Visible = page == pageTools; pageHapp.Visible = page == pageHapp;
-        pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings;
-        foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navSettings }) { b.Active = b == selected; b.Invalidate(); }
+        pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings; pageCursor.Visible = page == pageCursor;
+        foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) { b.Active = b == selected; b.Invalidate(); }
+        // Небольшой сдвиг при открытии каждой страницы, без резкого переключения.
+        if (pageAnimTimer == null) { pageAnimTimer = new System.Windows.Forms.Timer(); pageAnimTimer.Interval = 15; pageAnimTimer.Tick += AnimatePageTick; }
+        pageAnimTimer.Stop(); animatingPage = page; pageAnimStep = 0; page.Left = 252; pageAnimTimer.Start();
+    }
+    void AnimatePageTick(object sender, EventArgs e)
+    {
+        if (animatingPage == null) { pageAnimTimer.Stop(); return; }
+        pageAnimStep += 1;
+        float t = Math.Min(1f, pageAnimStep / 10f); t = 1f - (1f - t) * (1f - t);
+        animatingPage.Left = 240 + (int)(12 * (1f - t));
+        if (pageAnimStep >= 10) { animatingPage.Left = 240; animatingPage = null; pageAnimTimer.Stop(); }
     }
     void ShowTranslatePage() { ActivatePage(pageTranslate, navTranslate); }
     void ShowToolsPage() { ActivatePage(pageTools, navTools); }
     void ShowHappPage() { ActivatePage(pageHapp, navHapp); }
     void ShowMusicPage() { ActivatePage(pageMusic, navMusic); }
+    void ShowCursorPage() { ActivatePage(pageCursor, navCursor); }
     void ShowSettingsPage()
     {
         ActivatePage(pageSettings, navSettings);
@@ -662,6 +699,34 @@ class MainForm : Form
     {
         if (tabOn[0]) ShowTranslatePage(); else if (tabOn[1]) ShowToolsPage(); else if (tabOn[2]) ShowMusicPage(); else if (tabOn[3]) ShowHappPage();
         else ShowSettingsPage();
+    }
+
+    void InstallCursor()
+    {
+        using (var d = new OpenFileDialog { Title = "Выберите курсор Windows", Filter = "Файлы курсоров (*.cur;*.ani)|*.cur;*.ani", CheckFileExists = true })
+        {
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PCHelper", "Cursors");
+                Directory.CreateDirectory(dir);
+                string dest = Path.Combine(dir, Path.GetFileName(d.FileName));
+                File.Copy(d.FileName, dest, true);
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors")) k.SetValue("Arrow", dest, RegistryValueKind.String);
+                CursorNative.Apply();
+                cursorStatus.Text = "Курсор установлен:\r\n" + dest;
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Не удалось установить курсор: " + ex.Message, "Курсоры", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+    }
+    void RestoreCursor()
+    {
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Cursors")) k.SetValue("Arrow", "%SystemRoot%\\cursors\\aero_arrow.cur", RegistryValueKind.String);
+            CursorNative.Apply(); cursorStatus.Text = "Стандартный курсор Windows восстановлен.";
+        }
+        catch (Exception ex) { MessageBox.Show(this, "Не удалось восстановить курсор: " + ex.Message, "Курсоры", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     // ---------- значок в трее ----------
@@ -906,7 +971,7 @@ class MainForm : Form
         var g = e.Graphics;
         float k = g.DpiX / 96f;
         int x = (int)(240 * k), y = (int)(680 * k);
-        using (var b = new SolidBrush(Color.FromArgb(Backdrop.Active ? 150 : 70, 8, 9, 13)))
+        using (var b = new SolidBrush(Color.FromArgb(Backdrop.Active ? 65 : 28, 8, 9, 13)))
             g.FillRectangle(b, x, y, ClientSize.Width - x, ClientSize.Height - y);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, 256 * k, 696 * k, 8 * k, 8 * k);

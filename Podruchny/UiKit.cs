@@ -13,10 +13,10 @@ interface IBackdrop { Color Tint { get; } }
 static class Theme
 {
     // The palette is not readonly: the user can switch the colour theme in Settings (see Apply).
-    public static Color Back = Color.FromArgb(24, 26, 33), Side = Color.FromArgb(16, 17, 22), Card = Color.FromArgb(34, 37, 47),
-        Field = Color.FromArgb(48, 52, 65), Line = Color.FromArgb(56, 60, 75), Text = Color.FromArgb(237, 238, 242), Muted = Color.FromArgb(150, 156, 174),
+    public static Color Back = Color.FromArgb(43, 49, 62), Side = Color.FromArgb(35, 41, 54), Card = Color.FromArgb(58, 66, 82),
+        Field = Color.FromArgb(69, 78, 96), Line = Color.FromArgb(86, 96, 116), Text = Color.FromArgb(237, 238, 242), Muted = Color.FromArgb(150, 156, 174),
         Accent = Color.FromArgb(245, 182, 66), AccentDark = Color.FromArgb(226, 142, 38), Ink = Color.FromArgb(31, 23, 6), Danger = Color.FromArgb(236, 94, 101);
-    public static Color GradTop = Color.FromArgb(31, 33, 45), GradBottom = Color.FromArgb(16, 17, 23);
+    public static Color GradTop = Color.FromArgb(48, 56, 73), GradBottom = Color.FromArgb(29, 35, 48);
 
     public class Preset
     {
@@ -52,9 +52,9 @@ static class Theme
         Accent = accent;
         if (original)
         {
-            Back = Color.FromArgb(24, 26, 33); Side = Color.FromArgb(16, 17, 22); Card = Color.FromArgb(34, 37, 47);
-            Field = Color.FromArgb(48, 52, 65); Line = Color.FromArgb(56, 60, 75); Muted = Color.FromArgb(150, 156, 174);
-            GradTop = Color.FromArgb(31, 33, 45); GradBottom = Color.FromArgb(16, 17, 23);
+            Back = Color.FromArgb(43, 49, 62); Side = Color.FromArgb(35, 41, 54); Card = Color.FromArgb(58, 66, 82);
+            Field = Color.FromArgb(69, 78, 96); Line = Color.FromArgb(86, 96, 116); Muted = Color.FromArgb(150, 156, 174);
+            GradTop = Color.FromArgb(48, 56, 73); GradBottom = Color.FromArgb(29, 35, 48);
             AccentDark = Color.FromArgb(226, 142, 38); Ink = Color.FromArgb(31, 23, 6);
             return;
         }
