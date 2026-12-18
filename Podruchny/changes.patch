@@ -1,0 +1,938 @@
+--- orig_backup/Podruchny/UiKit.cs	2026-12-18 10:02:00.578750389 +0000
++++ proj/podruchny-main/Podruchny/UiKit.cs	2026-12-18 10:05:32.322469422 +0000
+@@ -7,6 +7,130 @@
+ using System.Runtime.InteropServices;
+ using System.Windows.Forms;
+ 
++// ---------- Плавные переходы ----------
++// Один общий таймер (~60 к/с) на всё окно. Движение считается по времени, а не по числу кадров,
++// поэтому оно остаётся ровным, даже если какой-то кадр задержался.
++static class Motion
++{
++    static readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 15 };
++    static readonly List<Tween> live = new List<Tween>();
++    static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
++
++    static Motion() { timer.Tick += Tick; }
++    public static double Now { get { return clock.Elapsed.TotalMilliseconds; } }
++
++    public static void Add(Tween t)
++    {
++        if (!live.Contains(t)) live.Add(t);
++        if (!timer.Enabled) timer.Start();
++    }
++
++    static void Tick(object sender, EventArgs e)
++    {
++        double now = Now;
++        for (int i = live.Count - 1; i >= 0; i--)
++        {
++            if (i >= live.Count) continue;
++            Tween t = live[i];
++            if (!t.Step(now) && i < live.Count && live[i] == t) live.RemoveAt(i);
++        }
++        if (live.Count == 0) timer.Stop();
++    }
++
++    public static double Clamp(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
++    public static double OutCubic(double t) { double u = 1 - t; return 1 - u * u * u; }
++    public static double OutQuart(double t) { double u = 1 - t; return 1 - u * u * u * u; }
++    // с лёгким «пружинящим» перелётом: для галочек, ползунков и маркеров
++    public static double OutBack(double t) { return Back(t, 1.9); }
++    public static double OutBackSoft(double t) { return Back(t, 1.0); }
++    static double Back(double t, double c1) { double u = t - 1, c3 = c1 + 1; return 1 + c3 * u * u * u + c1 * u * u; }
++}
++
++// Одно плавно меняющееся число (0..1 или любое другое). Владелец перерисовывается сам.
++class Tween
++{
++    public double Value;
++    public Action<double> OnValue;      // вызывается при каждом изменении значения
++    readonly Control owner;
++    readonly Func<double, double> ease;
++    double from, to, start, dur;
++    bool running;
++
++    public Tween(Control owner, double initial) : this(owner, initial, Motion.OutCubic) { }
++    public Tween(Control owner, double initial, Func<double, double> ease)
++    {
++        this.owner = owner; this.ease = ease; Value = from = to = initial;
++    }
++    public bool Running { get { return running; } }
++
++    // мгновенно, без анимации
++    public void Jump(double v)
++    {
++        running = false; Value = from = to = v;
++        if (OnValue != null) OnValue(Value);
++        if (owner != null && !owner.IsDisposed) owner.Invalidate();
++    }
++
++    public void To(double target, double ms) { To(target, ms, 0); }
++    public void To(double target, double ms, double delay)
++    {
++        if (target == to && (running || Value == target)) return;
++        // пока элемент не показан, анимировать нечего: просто ставим значение
++        if (owner == null || owner.IsDisposed || !owner.IsHandleCreated || !owner.Visible || ms <= 0) { Jump(target); return; }
++        from = Value; to = target; start = Motion.Now + delay; dur = ms; running = true;
++        Motion.Add(this);
++    }
++
++    internal bool Step(double now)
++    {
++        if (!running) return false;
++        if (owner == null || owner.IsDisposed) { running = false; return false; }
++        if (now < start) return true;
++        double p = (now - start) / dur;
++        if (p >= 1) { running = false; Value = to; }
++        else Value = from + (to - from) * ease(p);
++        if (OnValue != null) OnValue(Value);
++        owner.Invalidate();
++        return running;
++    }
++}
++
++// Появление страницы: элементы по очереди (сверху вниз) мягко всплывают на своё место.
++static class Entrance
++{
++    static readonly List<KeyValuePair<Control, Tween>> items = new List<KeyValuePair<Control, Tween>>();
++
++    public static void Play(Control page)
++    {
++        if (page == null) return;
++        // то, что ещё не доехало на этой странице, сразу ставим на место
++        for (int i = items.Count - 1; i >= 0; i--)
++        {
++            var kv = items[i];
++            if (kv.Key.IsDisposed || !kv.Value.Running) { items.RemoveAt(i); continue; }
++            if (kv.Key.Parent == page) { kv.Value.Jump(1); items.RemoveAt(i); }
++        }
++        var kids = new List<Control>();
++        foreach (Control c in page.Controls) if (c.Visible && c.Dock == DockStyle.None) kids.Add(c);
++        kids.Sort((a, b) => a.Top != b.Top ? a.Top.CompareTo(b.Top) : a.Left.CompareTo(b.Left));
++
++        double k = Theme.K;
++        int rise = (int)Math.Round(18 * k), step = -1, prevTop = int.MinValue / 2;
++        foreach (Control c in kids)
++        {
++            Control ctl = c;
++            int rest = ctl.Top;
++            if (rest - prevTop > 10 * k) step++;          // элементы одной строки стартуют вместе
++            prevTop = rest;
++            var tw = new Tween(ctl, 0, Motion.OutQuart);
++            tw.OnValue = v => ctl.Top = rest + (int)Math.Round(rise * (1 - v));
++            tw.Jump(0);
++            tw.To(1, 520, Math.Min(step, 6) * 45.0);
++            if (tw.Running) items.Add(new KeyValuePair<Control, Tween>(ctl, tw));
++        }
++    }
++}
++
+ // Anything that tints the wallpaper behind its children (cards, sidebar).
+ interface IBackdrop { Color Tint { get; } }
+ 
+@@ -93,6 +217,14 @@
+ 
+     public static Color A(int alpha, Color c) { return Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), c); }
+ 
++    // плавный переход между двумя цветами: t = 0 даёт a, t = 1 даёт b
++    public static Color Mix(Color a, Color b, double t)
++    {
++        t = t < 0 ? 0 : t > 1 ? 1 : t;
++        return Color.FromArgb((int)Math.Round(a.A + (b.A - a.A) * t), (int)Math.Round(a.R + (b.R - a.R) * t),
++            (int)Math.Round(a.G + (b.G - a.G) * t), (int)Math.Round(a.B + (b.B - a.B) * t));
++    }
++
+     public static GraphicsPath Round(Rectangle r, int radius)
+     {
+         int d = Math.Max(2, radius * 2);
+@@ -132,7 +264,7 @@
+         TextRenderer.DrawText(g, text, f, cap, fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+     }
+ 
+-    // small line icons for the sidebar: 0 translate, 1 clicker, 2 music, 3 launch, 4 settings
++    // small line icons for the sidebar: 0 translate, 1 clicker, 2 music, 3 launch, 4 settings, 5 cursors
+     public static void Icon(Graphics g, int kind, Rectangle r, Color c)
+     {
+         g.SmoothingMode = SmoothingMode.AntiAlias;
+@@ -167,6 +299,15 @@
+                     g.DrawEllipse(pen, x + s * 0.08f, y + s * 0.08f, s * 0.84f, s * 0.84f);
+                     g.FillPolygon(br, new[] { new PointF(x + s * 0.42f, y + s * 0.32f), new PointF(x + s * 0.42f, y + s * 0.68f), new PointF(x + s * 0.70f, y + s * 0.50f) });
+                     break;
++                case 5:
++                    // контурная стрелка-курсор и «круги» клика рядом
++                    g.DrawPolygon(pen, new[] {
++                        new PointF(x + s * 0.16f, y + s * 0.10f), new PointF(x + s * 0.16f, y + s * 0.70f), new PointF(x + s * 0.33f, y + s * 0.54f),
++                        new PointF(x + s * 0.45f, y + s * 0.80f), new PointF(x + s * 0.57f, y + s * 0.75f), new PointF(x + s * 0.45f, y + s * 0.50f),
++                        new PointF(x + s * 0.67f, y + s * 0.48f) });
++                    g.DrawArc(pen, x + s * 0.54f, y + s * 0.18f, s * 0.26f, s * 0.26f, 230, 130);
++                    g.DrawArc(pen, x + s * 0.62f, y + s * 0.10f, s * 0.30f, s * 0.30f, 230, 130);
++                    break;
+                 default:
+                     for (int i = 0; i < 3; i++)
+                     {
+@@ -328,54 +469,87 @@
+     // null/unset = field colour of the theme; Primary overrides it with the accent
+     public Color Color { get { return Primary ? Theme.Accent : (custom.HasValue ? custom.Value : Theme.Field); } set { custom = value; } }
+     public bool Cap;          // drawn as a keyboard key
+-    public bool Nav, Active;  // sidebar item
++    public bool Nav;          // sidebar item
+     public int IconKind = -1; // sidebar icon
+     public string Hint = "";  // hotkey shown in the sidebar
+-    bool hover, down;
++    bool active;
++    readonly Tween hoverT, downT, activeT, barT;
++
++    public bool Active
++    {
++        get { return active; }
++        set
++        {
++            if (active == value) return;
++            active = value;
++            activeT.To(value ? 1 : 0, 320);
++            barT.To(value ? 1 : 0, value ? 520 : 180);
++            Invalidate();
++        }
++    }
++
+     public RoundButton()
+     {
+         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+         SetStyle(ControlStyles.Selectable, false);
+         Cursor = Cursors.Hand;
+-    }
+-    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+-    protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+-    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+-    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
++        hoverT = new Tween(this, 0);
++        downT = new Tween(this, 0, Motion.OutBackSoft);
++        activeT = new Tween(this, 0);
++        barT = new Tween(this, 0, Motion.OutBack);
++    }
++    protected override void OnMouseEnter(EventArgs e) { hoverT.To(1, 170); base.OnMouseEnter(e); }
++    protected override void OnMouseLeave(EventArgs e) { hoverT.To(0, 280); downT.To(0, 200); base.OnMouseLeave(e); }
++    protected override void OnMouseDown(MouseEventArgs e) { downT.To(1, 90); base.OnMouseDown(e); }
++    protected override void OnMouseUp(MouseEventArgs e) { downT.To(0, 260); base.OnMouseUp(e); }
+     protected override void OnPaint(PaintEventArgs e)
+     {
+         var g = e.Graphics;
+         float k = g.DpiX / 96f;
++        double h = hoverT.Value, d = Motion.Clamp(downT.Value);
+         Backdrop.Paint(g, this, false);
+         if (Cap) { Theme.KeyCap(g, ClientRectangle, Text, Font, ForeColor); return; }
+         if (Nav)
+         {
+-            if (Active || hover) Theme.Fill(g, ClientRectangle, (int)(10 * k), Theme.A(Active ? 235 : 120, Theme.Card));
+-            if (Active) Theme.Fill(g, new Rectangle(0, Height / 4, (int)(4 * k), Height / 2), (int)(2 * k), Theme.Accent);
+-            int ic = (int)(20 * k), tx = (int)(16 * k);
++            double a = Motion.Clamp(activeT.Value);
++            // подсветка плавно «проявляется»; текст и значок чуть сдвигаются при наведении
++            int alpha = (int)(120 * h * (1 - a) + 235 * a);
++            if (alpha > 2) Theme.Fill(g, ClientRectangle, (int)(10 * k), Theme.A(alpha, Theme.Card));
++            double bar = Math.Max(0, barT.Value);
++            int bh = (int)Math.Min(Height - 8 * k, (Height / 2) * bar);
++            if (bh >= 4) Theme.Fill(g, new Rectangle(0, (Height - bh) / 2, (int)(4 * k), bh), (int)(2 * k), Theme.Accent);
++            int shift = (int)Math.Round(3 * k * h * (1 - a) - 1.5 * k * d);
++            Color ink = Theme.Mix(Theme.Mix(Theme.Muted, Theme.Text, h * 0.9), Theme.Text, a);
++            int ic = (int)(20 * k), tx = (int)(16 * k) + shift;
+             if (IconKind >= 0)
+             {
+-                Theme.Icon(g, IconKind, new Rectangle(tx, (Height - ic) / 2, ic, ic), Active ? Theme.Accent : Theme.Muted);
++                Theme.Icon(g, IconKind, new Rectangle(tx, (Height - ic) / 2, ic, ic), Theme.Mix(Theme.Mix(Theme.Muted, Theme.Text, h * 0.7), Theme.Accent, a));
+                 tx += ic + (int)(12 * k);
+             }
+-            TextRenderer.DrawText(g, Text, Font, new Rectangle(tx, 0, Width - tx - (Hint.Length > 0 ? (int)(50 * k) : (int)(8 * k)), Height),
+-                Active ? Theme.Text : Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
++            TextRenderer.DrawText(g, Text, Font, new Rectangle(tx, 0, Math.Max(10, Width - tx - (Hint.Length > 0 ? (int)(50 * k) : (int)(8 * k))), Height),
++                ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+             if (Hint.Length > 0)
+                 using (var f = new Font("Segoe UI", 8f))
+-                    Theme.KeyCap(g, new Rectangle(Width - (int)(46 * k), (Height - (int)(22 * k)) / 2, (int)(36 * k), (int)(22 * k)), Hint, f, Active ? Theme.Accent : Theme.Muted);
++                    Theme.KeyCap(g, new Rectangle(Width - (int)(46 * k), (Height - (int)(22 * k)) / 2, (int)(36 * k), (int)(22 * k)), Hint, f, Theme.Mix(Theme.Muted, Theme.Accent, a));
+             return;
+         }
+         bool accent = Primary;
+-        Color c = !Enabled ? Theme.Field : down ? ControlPaint.Dark(Color, 0.05f) : hover ? ControlPaint.Light(Color, 0.2f) : Color;
++        Color baseC = Color;
++        // цвет плавно светлеет при наведении и темнеет при нажатии
++        Color c = !Enabled ? Theme.Field : Theme.Mix(Theme.Mix(baseC, ControlPaint.Light(baseC, 0.2f), h), ControlPaint.Dark(baseC, 0.05f), d);
+         int radius = (int)(9 * k);
+-        if (accent && Enabled) Theme.FillGradient(g, ClientRectangle, radius, ControlPaint.Light(c, 0.12f), ControlPaint.Dark(c, 0.04f));
++        // при нажатии кнопка чуть «проваливается»
++        Rectangle rc = ClientRectangle;
++        int inset = (int)Math.Round(1.5 * k * d);
++        rc.Inflate(-inset, -inset);
++        if (accent && Enabled) Theme.FillGradient(g, rc, radius, ControlPaint.Light(c, 0.12f), ControlPaint.Dark(c, 0.04f));
+         else
+         {
+-            Theme.Fill(g, ClientRectangle, radius, c);
+-            if (Enabled) Theme.Outline(g, ClientRectangle, radius, Theme.A(70, Theme.Line), 1f);
++            Theme.Fill(g, rc, radius, c);
++            if (Enabled) Theme.Outline(g, rc, radius, Theme.A((int)(70 + 120 * h), Theme.Mix(Theme.Line, Theme.Accent, h * 0.6)), 1f);
+         }
+-        Color fore = !Enabled ? Theme.Muted : c.GetBrightness() > 0.5f ? Theme.Ink : Theme.Text;
+-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, fore,
++        Color fore = !Enabled ? Theme.Muted : baseC.GetBrightness() > 0.5f ? Theme.Ink : Theme.Text;
++        TextRenderer.DrawText(g, Text, Font, rc, fore,
+             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+     }
+ }
+@@ -383,20 +557,42 @@
+ // On/off switch.
+ class Toggle : CheckBox
+ {
++    readonly Tween pos, hov;
+     public Toggle()
+     {
+         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+         SetStyle(ControlStyles.Selectable, false);
+         AutoSize = false;
+         Cursor = Cursors.Hand;
++        pos = new Tween(this, 0, Motion.OutBackSoft);
++        hov = new Tween(this, 0);
+     }
++    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); pos.Jump(Checked ? 1 : 0); }
++    protected override void OnCheckedChanged(EventArgs e) { base.OnCheckedChanged(e); pos.To(Checked ? 1 : 0, 340); }
++    protected override void OnMouseEnter(EventArgs e) { hov.To(1, 160); base.OnMouseEnter(e); }
++    protected override void OnMouseLeave(EventArgs e) { hov.To(0, 260); base.OnMouseLeave(e); }
+     protected override void OnPaint(PaintEventArgs e)
+     {
+-        Backdrop.Paint(e.Graphics, this, false);
++        var g = e.Graphics;
++        Backdrop.Paint(g, this, false);
+         int h = Height - 2, w = Width - 1;
+-        Theme.Fill(e.Graphics, new Rectangle(0, 1, w, h), h / 2, Checked ? Theme.Accent : Theme.Line);
+-        using (var b = new SolidBrush(Checked ? Theme.Ink : Theme.Text))
+-            e.Graphics.FillEllipse(b, Checked ? w - h + 2 : 3, 4, h - 7, h - 7);
++        double v = pos.Value, vc = Motion.Clamp(v);
++        Theme.Fill(g, new Rectangle(0, 1, w, h), h / 2, Theme.Mix(Theme.Line, Theme.Accent, vc));
++        float d = h - 7;
++        float cx0 = 3 + d / 2f, cx1 = w - h + 2 + d / 2f;
++        float cx = (float)(cx0 + (cx1 - cx0) * v);
++        // ручка слегка растягивается в движении
++        float kw = (float)(d * (1 + 0.22 * Math.Max(0, 4 * vc * (1 - vc))));
++        double hv = hov.Value;
++        g.SmoothingMode = SmoothingMode.AntiAlias;
++        if (hv > 0.02)
++        {
++            float hr = d / 2f + 3.5f * (float)hv;
++            using (var b = new SolidBrush(Theme.A((int)(60 * hv), Theme.Mix(Theme.Text, Theme.Accent, vc))))
++                g.FillEllipse(b, cx - hr, 4 + d / 2f - hr, hr * 2, hr * 2);
++        }
++        using (var b = new SolidBrush(Theme.Mix(Theme.Text, Theme.Ink, vc)))
++            g.FillEllipse(b, cx - kw / 2f, 4, kw, d);
+     }
+ }
+ 
+@@ -405,6 +601,7 @@
+ {
+     int min, max = 100, val;
+     bool drag;
++    readonly Tween hoverT, dragT;
+     public event EventHandler ValueChanged;
+     public event EventHandler Committed;   // mouse released
+ 
+@@ -414,6 +611,8 @@
+         SetStyle(ControlStyles.Selectable, false);
+         Cursor = Cursors.Hand;
+         Height = 28;
++        hoverT = new Tween(this, 0);
++        dragT = new Tween(this, 0, Motion.OutBackSoft);
+     }
+     public int Minimum { get { return min; } set { min = value; Invalidate(); } }
+     public int Maximum { get { return max; } set { max = value; Invalidate(); } }
+@@ -429,17 +628,20 @@
+         }
+     }
+     float Radius { get { return Height * 0.32f; } }
++    float Pad { get { return Radius * 1.5f; } }   // запас под увеличенную ручку и свечение
+     void SetFromX(int x)
+     {
+-        float r = Radius;
++        float r = Pad;
+         double t = (x - r) / Math.Max(1.0, Width - 2 * r);
+         Value = min + (int)Math.Round(Math.Max(0, Math.Min(1, t)) * (max - min));
+     }
+-    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { drag = true; SetFromX(e.X); } base.OnMouseDown(e); }
++    protected override void OnMouseEnter(EventArgs e) { hoverT.To(1, 160); base.OnMouseEnter(e); }
++    protected override void OnMouseLeave(EventArgs e) { hoverT.To(0, 260); base.OnMouseLeave(e); }
++    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { drag = true; dragT.To(1, 240); SetFromX(e.X); } base.OnMouseDown(e); }
+     protected override void OnMouseMove(MouseEventArgs e) { if (drag) SetFromX(e.X); base.OnMouseMove(e); }
+     protected override void OnMouseUp(MouseEventArgs e)
+     {
+-        if (drag) { drag = false; if (Committed != null) Committed(this, EventArgs.Empty); }
++        if (drag) { drag = false; dragT.To(0, 300); if (Committed != null) Committed(this, EventArgs.Empty); }
+         base.OnMouseUp(e);
+     }
+     protected override void OnPaint(PaintEventArgs e)
+@@ -447,14 +649,24 @@
+         var g = e.Graphics;
+         Backdrop.Paint(g, this, false);
+         g.SmoothingMode = SmoothingMode.AntiAlias;
+-        float k = g.DpiX / 96f, r = Radius;
++        float k = g.DpiX / 96f, r = Radius, pad = Pad;
+         float th = 6 * k, cy = Height / 2f;
+         float t = max > min ? (val - min) / (float)(max - min) : 0f;
+-        float x0 = r, x1 = Width - r, kx = x0 + (x1 - x0) * t;
+-        using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, x0, cy - th / 2, x1 - x0, th);
+-        using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, x0, cy - th / 2, Math.Max(0, kx - x0), th);
+-        using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, kx - r, cy - r, r * 2, r * 2);
+-        using (var pen = new Pen(Theme.Accent, 2f * k)) g.DrawEllipse(pen, kx - r + k, cy - r + k, r * 2 - 2 * k, r * 2 - 2 * k);
++        float x0 = pad, x1 = Width - pad, kx = x0 + (x1 - x0) * t;
++        double hv = hoverT.Value, dv = dragT.Value;
++        Theme.Fill(g, new Rectangle((int)x0, (int)(cy - th / 2), (int)(x1 - x0), (int)th), (int)(th / 2), Theme.Line);
++        int fw = (int)Math.Max(th, kx - x0 + 1);
++        Theme.Fill(g, new Rectangle((int)x0, (int)(cy - th / 2), fw, (int)th), (int)(th / 2), Theme.Accent);
++        // мягкое свечение вокруг ручки при наведении и перетаскивании
++        double glow = Math.Max(hv * 0.55, Motion.Clamp(dv));
++        if (glow > 0.02)
++        {
++            float hr = r * (1.25f + 0.22f * (float)Motion.Clamp(dv));
++            using (var b = new SolidBrush(Theme.A((int)(75 * glow), Theme.Accent))) g.FillEllipse(b, kx - hr, cy - hr, hr * 2, hr * 2);
++        }
++        float kr = r * (1f + 0.08f * (float)hv + 0.14f * (float)dv);
++        using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, kx - kr, cy - kr, kr * 2, kr * 2);
++        using (var pen = new Pen(Theme.Accent, 2f * k)) g.DrawEllipse(pen, kx - kr + k, cy - kr + k, kr * 2 - 2 * k, kr * 2 - 2 * k);
+     }
+ }
+ 
+@@ -466,32 +678,69 @@
+     public event EventHandler SelectedChanged;
+     const int Cols = 4, VisibleRows = 2;
+     int selected, scroll, hot = -1;
++    readonly Tween scrollT;                       // плавная прокрутка (в строках)
++    Tween[] hovT = new Tween[0], selT = new Tween[0];
+ 
+     public WallpaperList()
+     {
+         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+         SetStyle(ControlStyles.Selectable, false);
+         Cursor = Cursors.Hand;
++        scrollT = new Tween(this, 0, Motion.OutQuart);
++        // плитки едут под курсором — подсветку обновляем по ходу прокрутки
++        scrollT.OnValue = v =>
++        {
++            if (!IsHandleCreated) return;
++            Point p = PointToClient(Cursor.Position);
++            if (!ClientRectangle.Contains(p)) return;
++            int h = HitTest(p);
++            if (h != hot) { hot = h; SyncHover(); }
++        };
+     }
+-    public int Selected { get { return selected; } set { selected = value; EnsureVisible(); Invalidate(); } }
++    public int Selected { get { return selected; } set { selected = value; EnsureVisible(); SyncSel(); Invalidate(); } }
+     int Rows { get { return (Items.Count + Cols) / Cols; } }
+     int MaxScroll { get { return Math.Max(0, Rows - VisibleRows); } }
++    double ScrollPos { get { return Math.Min(scrollT.Value, MaxScroll); } }
+     int Gap { get { return Math.Max(4, Height / 15); } }
+     int TileW { get { return (Width - Gap * (Cols - 1)) / Cols; } }
+     int TileH { get { return (Height - Gap * (VisibleRows - 1)) / VisibleRows; } }
+ 
++    void EnsureTweens()
++    {
++        int n = Items.Count + 1;
++        if (hovT.Length == n) return;
++        hovT = new Tween[n]; selT = new Tween[n];
++        for (int i = 0; i < n; i++) { hovT[i] = new Tween(this, 0); selT[i] = new Tween(this, i == selected ? 1 : 0, Motion.OutBack); }
++    }
++    void SyncHover()
++    {
++        EnsureTweens();
++        for (int i = 0; i < hovT.Length; i++) hovT[i].To(i == hot ? 1 : 0, i == hot ? 150 : 280);
++    }
++    void SyncSel()
++    {
++        EnsureTweens();
++        for (int i = 0; i < selT.Length; i++) selT[i].To(i == selected ? 1 : 0, i == selected ? 480 : 200);
++    }
++    void SetScroll(int s)
++    {
++        s = Math.Max(0, Math.Min(MaxScroll, s));
++        if (s == scroll) return;
++        scroll = s; scrollT.To(s, 380);
++    }
+     void EnsureVisible()
+     {
+-        int row = selected / Cols;
+-        if (row < scroll) scroll = row;
+-        if (row >= scroll + VisibleRows) scroll = row - VisibleRows + 1;
+-        scroll = Math.Max(0, Math.Min(MaxScroll, scroll));
++        int row = selected / Cols, s = scroll;
++        if (row < s) s = row;
++        if (row >= s + VisibleRows) s = row - VisibleRows + 1;
++        SetScroll(s);
+     }
+     Rectangle TileRect(int i)
+     {
+-        int row = i / Cols - scroll;
+-        if (row < 0 || row >= VisibleRows) return Rectangle.Empty;
+-        return new Rectangle((i % Cols) * (TileW + Gap), row * (TileH + Gap), TileW, TileH);
++        double rowPos = i / Cols - ScrollPos;
++        int y = (int)Math.Round(rowPos * (TileH + Gap));
++        if (y >= Height || y + TileH <= 0) return Rectangle.Empty;
++        return new Rectangle((i % Cols) * (TileW + Gap), y, TileW, TileH);
+     }
+     int HitTest(Point p)
+     {
+@@ -501,10 +750,10 @@
+     protected override void OnMouseMove(MouseEventArgs e)
+     {
+         int h = HitTest(e.Location);
+-        if (h != hot) { hot = h; Invalidate(); }
++        if (h != hot) { hot = h; SyncHover(); Invalidate(); }
+         base.OnMouseMove(e);
+     }
+-    protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
++    protected override void OnMouseLeave(EventArgs e) { hot = -1; SyncHover(); Invalidate(); base.OnMouseLeave(e); }
+     protected override void OnMouseDown(MouseEventArgs e)
+     {
+         if (e.Button == MouseButtons.Left)
+@@ -512,7 +761,7 @@
+             int i = HitTest(e.Location);
+             if (i >= 0 && i != selected)
+             {
+-                selected = i; Invalidate();
++                selected = i; SyncSel(); Invalidate();
+                 if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
+             }
+         }
+@@ -520,8 +769,7 @@
+     }
+     protected override void OnMouseWheel(MouseEventArgs e)
+     {
+-        int s = Math.Max(0, Math.Min(MaxScroll, scroll + (e.Delta < 0 ? 1 : -1)));
+-        if (s != scroll) { scroll = s; hot = HitTest(PointToClient(Cursor.Position)); Invalidate(); }
++        SetScroll(scroll + (e.Delta < 0 ? 1 : -1));
+         base.OnMouseWheel(e);
+     }
+ 
+@@ -531,6 +779,7 @@
+         float k = g.DpiX / 96f;
+         Backdrop.Paint(g, this, false);
+         g.SmoothingMode = SmoothingMode.AntiAlias;
++        EnsureTweens();
+         using (var nameFont = new Font("Segoe UI", 8f))
+         using (var badgeFont = new Font("Segoe UI", 7f, FontStyle.Bold))
+         {
+@@ -538,16 +787,25 @@
+             {
+                 Rectangle r = TileRect(i);
+                 if (r.IsEmpty) continue;
++                double hv = hovT[i].Value, sv = selT[i].Value, svc = Motion.Clamp(sv), act = Math.Max(hv, svc);
+                 int rad = (int)(9 * k);
+                 string name = i == 0 ? "Без обоев" : Items[i - 1].Name;
+                 using (var path = Theme.Round(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), rad))
+                 {
+                     g.SetClip(path, CombineMode.Replace);
++                    // при наведении картинка плавно «приближается»
++                    Rectangle ir = r;
++                    int z = (int)Math.Round(5 * k * hv);
++                    ir.Inflate(z, z);
+                     if (i == 0)
+                     {
+                         using (var br = new LinearGradientBrush(r, Color.FromArgb(40, 43, 58), Color.FromArgb(18, 19, 26), 55f)) g.FillRectangle(br, r);
+                     }
+-                    else if (Items[i - 1].Thumb != null) g.DrawImage(Items[i - 1].Thumb, r);
++                    else if (Items[i - 1].Thumb != null)
++                    {
++                        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
++                        g.DrawImage(Items[i - 1].Thumb, ir);
++                    }
+                     else
+                     {
+                         using (var br = new LinearGradientBrush(r, Color.FromArgb(70, 54, 120), Color.FromArgb(26, 24, 52), 45f)) g.FillRectangle(br, r);
+@@ -555,6 +813,9 @@
+                         using (var b = new SolidBrush(Theme.A(210, Theme.Text)))
+                             g.FillPolygon(b, new[] { new PointF(cx - s * 0.35f, cy - s * 0.5f), new PointF(cx - s * 0.35f, cy + s * 0.5f), new PointF(cx + s * 0.6f, cy) });
+                     }
++                    // невыбранные плитки чуть притушены, наведение и выбор «зажигают» их
++                    int dim = (int)(70 * (1 - act));
++                    if (dim > 2) using (var b = new SolidBrush(Color.FromArgb(dim, 8, 9, 13))) g.FillRectangle(b, r);
+                     var strip = new Rectangle(r.X, r.Bottom - (int)(22 * k), r.Width, (int)(22 * k));
+                     using (var br = new LinearGradientBrush(new Rectangle(strip.X, strip.Y - 1, strip.Width, strip.Height + 1), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(190, 6, 7, 11), 90f))
+                         g.FillRectangle(br, strip);
+@@ -570,22 +831,33 @@
+                     Theme.Fill(g, br2, br2.Height / 2, Theme.Accent);
+                     TextRenderer.DrawText(g, tag, badgeFont, br2, Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                 }
+-                if (i == selected)
++                // рамки перетекают друг в друга: обычная -> при наведении -> выбранная
++                if (svc < 0.98)
+                 {
+-                    Theme.Outline(g, r, rad, Theme.Accent, 2.5f * k);
+-                    var dot = new Rectangle(r.Right - (int)(26 * k), r.Y + (int)(6 * k), (int)(20 * k), (int)(20 * k));
+-                    using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, dot);
+-                    using (var pen = new Pen(Theme.Ink, 2f * k))
+-                        g.DrawLines(pen, new[] { new PointF(dot.X + dot.Width * 0.27f, dot.Y + dot.Height * 0.52f), new PointF(dot.X + dot.Width * 0.44f, dot.Y + dot.Height * 0.69f), new PointF(dot.X + dot.Width * 0.74f, dot.Y + dot.Height * 0.32f) });
++                    Theme.Outline(g, r, rad, Theme.A((int)(90 * (1 - svc)), Theme.Line), 1f);
++                    int ha = (int)(200 * hv * (1 - svc));
++                    if (ha > 3) Theme.Outline(g, r, rad, Theme.A(ha, Theme.Muted), 1.5f * k);
++                }
++                if (svc > 0.02)
++                {
++                    Theme.Outline(g, r, rad, Theme.A((int)(255 * svc), Theme.Accent), (float)(k + 1.5 * k * svc));
++                    // галочка «выскакивает» с лёгким пружинящим эффектом
++                    float ds = (float)(20 * k * Math.Min(1.15, Math.Max(0, sv)));
++                    if (ds > 1f)
++                    {
++                        float dcx = r.Right - 16 * k, dcy = r.Y + 16 * k;
++                        var dot = new RectangleF(dcx - ds / 2, dcy - ds / 2, ds, ds);
++                        using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, dot);
++                        using (var pen = new Pen(Theme.Ink, 2f * k))
++                            g.DrawLines(pen, new[] { new PointF(dot.X + dot.Width * 0.27f, dot.Y + dot.Height * 0.52f), new PointF(dot.X + dot.Width * 0.44f, dot.Y + dot.Height * 0.69f), new PointF(dot.X + dot.Width * 0.74f, dot.Y + dot.Height * 0.32f) });
++                    }
+                 }
+-                else if (i == hot) Theme.Outline(g, r, rad, Theme.A(200, Theme.Muted), 1.5f * k);
+-                else Theme.Outline(g, r, rad, Theme.A(90, Theme.Line), 1f);
+             }
+         }
+         if (MaxScroll > 0)
+         {
+             float trackH = Height, thumbH = Math.Max(20 * k, trackH * VisibleRows / Rows);
+-            float y = (trackH - thumbH) * scroll / MaxScroll;
++            float y = (float)((trackH - thumbH) * ScrollPos / MaxScroll);
+             using (var b = new SolidBrush(Theme.A(150, Theme.Muted))) g.FillRectangle(b, Width - 4 * k, y, 3 * k, thumbH);
+         }
+     }
+@@ -604,20 +876,29 @@
+     [DllImport("user32.dll")] static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT ps);
+ 
+     bool hover;
++    readonly Tween litT, openT;
+     public FlatCombo()
+     {
+         DropDownStyle = ComboBoxStyle.DropDownList;
+         DrawMode = DrawMode.OwnerDrawFixed;
+         Cursor = Cursors.Hand;
++        litT = new Tween(this, 0);
++        openT = new Tween(this, 0);
+     }
+-    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+-    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+-    protected override void OnDropDown(EventArgs e) { base.OnDropDown(e); Invalidate(); }
+-    protected override void OnDropDownClosed(EventArgs e) { base.OnDropDownClosed(e); Invalidate(); }
++    void Sync(bool open)
++    {
++        bool lit = Enabled && (hover || open || Focused);
++        litT.To(lit ? 1 : 0, lit ? 160 : 280);
++        openT.To(open ? 1 : 0, 280);
++    }
++    protected override void OnMouseEnter(EventArgs e) { hover = true; Sync(DroppedDown); base.OnMouseEnter(e); }
++    protected override void OnMouseLeave(EventArgs e) { hover = false; Sync(DroppedDown); base.OnMouseLeave(e); }
++    protected override void OnDropDown(EventArgs e) { base.OnDropDown(e); Sync(true); }
++    protected override void OnDropDownClosed(EventArgs e) { base.OnDropDownClosed(e); Sync(false); }
+     protected override void OnSelectedIndexChanged(EventArgs e) { base.OnSelectedIndexChanged(e); Invalidate(); }
+-    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+-    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+-    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
++    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Sync(DroppedDown); }
++    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Sync(DroppedDown); }
++    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Sync(DroppedDown); Invalidate(); }
+ 
+     protected override void WndProc(ref Message m)
+     {
+@@ -645,27 +926,28 @@
+         int cs = Math.Min(h - (int)(10 * k), (int)(26 * k));
+         var chip = new Rectangle(w - cs - (int)(6 * k), (h - cs) / 2, cs, cs);
+         string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? Items[SelectedIndex].ToString() : "";
++        double lit = Motion.Clamp(litT.Value), op = Motion.Clamp(openT.Value);
+         using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+         {
+             using (var g = Graphics.FromImage(bmp))
+             {
+                 Backdrop.Paint(g, this, false);
+-                bool open = DroppedDown, lit = Enabled && (hover || open || Focused);
+                 var box = new Rectangle(0, 0, w, h);
+                 int rad = (int)(9 * k);
+-                Color fill = !Enabled ? Theme.A(140, Theme.Field) : open ? ControlPaint.Light(Theme.Field, 0.12f) : hover ? ControlPaint.Light(Theme.Field, 0.18f) : Theme.Field;
++                // поле, рамка и «чип» со стрелкой плавно переходят между состояниями
++                Color fill = !Enabled ? Theme.A(140, Theme.Field) : Theme.Mix(Theme.Field, ControlPaint.Light(Theme.Field, 0.18f), lit * (1 - 0.35 * op));
+                 Theme.Fill(g, box, rad, fill);
+-                Theme.Outline(g, box, rad, lit ? Theme.A(open || Focused ? 255 : 170, Theme.Accent) : Theme.A(90, Theme.Line), 1f);
++                Theme.Outline(g, box, rad, Theme.A((int)(90 + 80 * lit + 85 * op), Theme.Mix(Theme.Line, Theme.Accent, lit)), 1f);
+ 
+-                Theme.Fill(g, chip, (int)(7 * k), Theme.A(open ? 80 : lit ? 55 : 32, Theme.Accent));
++                Theme.Fill(g, chip, (int)(7 * k), Theme.A((int)(32 + 23 * lit + 25 * op), Theme.Accent));
+                 float cx = chip.X + chip.Width / 2f, cy = chip.Y + chip.Height / 2f, a = chip.Width * 0.20f;
+                 g.SmoothingMode = SmoothingMode.AntiAlias;
+-                using (var pen = new Pen(lit ? Theme.Accent : Theme.Muted, 2f * k))
++                using (var pen = new Pen(Theme.Mix(Theme.Muted, Theme.Accent, lit), 2f * k))
+                 {
+                     pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+-                    float d = a * 0.5f;
+-                    if (open) g.DrawLines(pen, new[] { new PointF(cx - a, cy + d), new PointF(cx, cy - d), new PointF(cx + a, cy + d) });
+-                    else g.DrawLines(pen, new[] { new PointF(cx - a, cy - d), new PointF(cx, cy + d), new PointF(cx + a, cy - d) });
++                    // стрелка переворачивается вверх при открытии списка
++                    float d = a * 0.5f, s = (float)(1 - 2 * op);
++                    g.DrawLines(pen, new[] { new PointF(cx - a, cy - d * s), new PointF(cx, cy + d * s), new PointF(cx + a, cy - d * s) });
+                 }
+             }
+             screen.DrawImageUnscaled(bmp, 0, 0);
+@@ -682,22 +964,36 @@
+     public string[] Items = new string[0];
+     public event EventHandler Changed;   // the person clicked another item
+     int selected, hot = -1;
++    readonly Tween pill;                 // положение «таблетки» в долях ячеек
++    Tween[] hov = new Tween[0];
+ 
+     public Segmented()
+     {
+         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+         SetStyle(ControlStyles.Selectable, false);
+         Cursor = Cursors.Hand;
++        pill = new Tween(this, 0, Motion.OutBackSoft);
++    }
++    public int Selected { get { return selected; } set { selected = value; pill.To(value, 380); Invalidate(); } }
++    void EnsureHov()
++    {
++        if (hov.Length == Items.Length) return;
++        hov = new Tween[Items.Length];
++        for (int i = 0; i < hov.Length; i++) hov[i] = new Tween(this, 0);
++    }
++    void SyncHover()
++    {
++        EnsureHov();
++        for (int i = 0; i < hov.Length; i++) hov[i].To(i == hot ? 1 : 0, i == hot ? 140 : 260);
+     }
+-    public int Selected { get { return selected; } set { selected = value; Invalidate(); } }
+     Rectangle Cell(int i) { int w = Width / Math.Max(1, Items.Length); return new Rectangle(i * w, 0, i == Items.Length - 1 ? Width - i * w : w, Height); }
+     int HitTest(Point p) { for (int i = 0; i < Items.Length; i++) if (Cell(i).Contains(p)) return i; return -1; }
+-    protected override void OnMouseMove(MouseEventArgs e) { int h = HitTest(e.Location); if (h != hot) { hot = h; Invalidate(); } base.OnMouseMove(e); }
+-    protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
++    protected override void OnMouseMove(MouseEventArgs e) { int h = HitTest(e.Location); if (h != hot) { hot = h; SyncHover(); Invalidate(); } base.OnMouseMove(e); }
++    protected override void OnMouseLeave(EventArgs e) { hot = -1; SyncHover(); Invalidate(); base.OnMouseLeave(e); }
+     protected override void OnMouseDown(MouseEventArgs e)
+     {
+         int i = HitTest(e.Location);
+-        if (e.Button == MouseButtons.Left && i >= 0 && i != selected) { selected = i; Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
++        if (e.Button == MouseButtons.Left && i >= 0 && i != selected) { Selected = i; if (Changed != null) Changed(this, EventArgs.Empty); }
+         base.OnMouseDown(e);
+     }
+     protected override void OnPaint(PaintEventArgs e)
+@@ -705,19 +1001,37 @@
+         var g = e.Graphics;
+         float k = g.DpiX / 96f;
+         Backdrop.Paint(g, this, false);
++        EnsureHov();
+         int rad = (int)(10 * k);
+         Theme.Fill(g, ClientRectangle, rad, Theme.A(Backdrop.Active ? 205 : 255, Theme.Card));
+         Theme.Outline(g, ClientRectangle, rad, Theme.A(80, Theme.Line), 1f);
++        int n = Math.Max(1, Items.Length);
++        float cw = Width / (float)n, pv = (float)pill.Value;
++        // подсветка под курсором
+         for (int i = 0; i < Items.Length; i++)
+         {
+-            Rectangle c = Cell(i);
+-            bool on = i == selected;
+-            if (on)
++            double near = Motion.Clamp(1 - Math.Abs(pill.Value - i));
++            int a = (int)(70 * hov[i].Value * (1 - near));
++            if (a > 2)
+             {
+-                var pill = new Rectangle(c.X + (int)(3 * k), c.Y + (int)(3 * k), c.Width - (int)(6 * k), c.Height - (int)(6 * k));
+-                Theme.FillGradient(g, pill, (int)(8 * k), ControlPaint.Light(Theme.Accent, 0.10f), ControlPaint.Dark(Theme.Accent, 0.04f));
++                Rectangle c = Cell(i);
++                Theme.Fill(g, new Rectangle(c.X + (int)(3 * k), c.Y + (int)(3 * k), c.Width - (int)(6 * k), c.Height - (int)(6 * k)), (int)(8 * k), Theme.A(a, Theme.Field));
+             }
+-            TextRenderer.DrawText(g, Items[i], Font, c, on ? Theme.Ink : (i == hot ? Theme.Text : Theme.Muted),
++        }
++        // «таблетка» плавно переезжает к выбранной вкладке и слегка растягивается в пути
++        float stretch = (float)(Math.Min(1.0, Math.Abs(pill.Value - selected)) * 0.16 * cw);
++        float px = 3 * k + pv * cw - stretch / 2f, pw = cw - 6 * k + stretch;
++        px = Math.Max(3 * k, Math.Min(Width - 3 * k - pw, px));
++        if (Items.Length > 0)
++        {
++            var pr = new Rectangle((int)Math.Round(px), (int)(3 * k), (int)Math.Round(pw), Height - (int)(6 * k));
++            Theme.FillGradient(g, pr, (int)(8 * k), ControlPaint.Light(Theme.Accent, 0.10f), ControlPaint.Dark(Theme.Accent, 0.04f));
++        }
++        for (int i = 0; i < Items.Length; i++)
++        {
++            double near = Motion.Clamp(1 - Math.Abs(pill.Value - i));
++            Color fore = Theme.Mix(Theme.Mix(Theme.Muted, Theme.Text, hov[i].Value), Theme.Ink, near);
++            TextRenderer.DrawText(g, Items[i], Font, Cell(i), fore,
+                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+         }
+     }
+@@ -730,6 +1044,7 @@
+     public event Action<int> Hot;      // item under the mouse, -1 when none
+     public Color Custom = Color.FromArgb(120, 160, 255);
+     int selected, hot = -1;
++    Tween[] hovT = new Tween[0], selT = new Tween[0];
+ 
+     public ThemePicker()
+     {
+@@ -737,8 +1052,29 @@
+         SetStyle(ControlStyles.Selectable, false);
+         Cursor = Cursors.Hand;
+     }
+-    public int Selected { get { return selected; } set { selected = value; Invalidate(); } }
++    public int Selected
++    {
++        get { return selected; }
++        set
++        {
++            selected = value; EnsureTweens();
++            for (int i = 0; i < selT.Length; i++) selT[i].To(i == selected ? 1 : 0, i == selected ? 480 : 220);
++            Invalidate();
++        }
++    }
+     int Count { get { return Theme.Presets.Length + 1; } }
++    void EnsureTweens()
++    {
++        int n = Count;
++        if (hovT.Length == n) return;
++        hovT = new Tween[n]; selT = new Tween[n];
++        for (int i = 0; i < n; i++) { hovT[i] = new Tween(this, 0); selT[i] = new Tween(this, i == selected ? 1 : 0, Motion.OutBack); }
++    }
++    void SyncHover()
++    {
++        EnsureTweens();
++        for (int i = 0; i < hovT.Length; i++) hovT[i].To(i == hot ? 1 : 0, i == hot ? 160 : 280);
++    }
+     int CellW { get { return Math.Max(1, Width / Count); } }
+     int HitTest(Point p) { int i = p.X / CellW; return p.X >= 0 && i < Count ? i : -1; }
+     Rectangle Dot(int i, float k)
+@@ -749,10 +1085,10 @@
+     protected override void OnMouseMove(MouseEventArgs e)
+     {
+         int h = HitTest(e.Location);
+-        if (h != hot) { hot = h; Invalidate(); if (Hot != null) Hot(h); }
++        if (h != hot) { hot = h; SyncHover(); Invalidate(); if (Hot != null) Hot(h); }
+         base.OnMouseMove(e);
+     }
+-    protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); if (Hot != null) Hot(-1); base.OnMouseLeave(e); }
++    protected override void OnMouseLeave(EventArgs e) { hot = -1; SyncHover(); Invalidate(); if (Hot != null) Hot(-1); base.OnMouseLeave(e); }
+     protected override void OnMouseDown(MouseEventArgs e)
+     {
+         int i = HitTest(e.Location);
+@@ -765,10 +1101,13 @@
+         float k = g.DpiX / 96f;
+         Backdrop.Paint(g, this, false);
+         g.SmoothingMode = SmoothingMode.AntiAlias;
++        EnsureTweens();
+         int own = Theme.Presets.Length;
+         for (int i = 0; i < Count; i++)
+         {
++            double hv = hovT[i].Value, sv = selT[i].Value, svc = Motion.Clamp(sv);
+             Rectangle r = Dot(i, k);
++            r.Inflate((int)Math.Round(2.5 * k * hv), (int)Math.Round(2.5 * k * hv));   // точка «подрастает» под курсором
+             Color c = i < own ? Theme.Presets[i].Accent : Custom;
+             bool rainbow = i == own && selected != own;
+             if (rainbow)
+@@ -790,17 +1129,21 @@
+             }
+             else using (var b = new SolidBrush(c)) g.FillEllipse(b, r);
+ 
+-            if (i == selected)
++            if (svc > 0.02)
+             {
+-                var ring = r; ring.Inflate((int)(4 * k), (int)(4 * k));
+-                using (var pen = new Pen(Theme.Text, 2f * k)) g.DrawEllipse(pen, ring);
+-                using (var pen = new Pen(c.GetBrightness() > 0.55f ? Color.FromArgb(20, 22, 28) : Color.White, 2.2f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
++                // кольцо «схлопывается» к точке, а галочка проявляется
++                var ring = r; int grow = (int)Math.Round(k * (4 + 6 * (1 - sv)));
++                ring.Inflate(grow, grow);
++                using (var pen = new Pen(Theme.A((int)(255 * svc), Theme.Text), 2f * k)) g.DrawEllipse(pen, ring);
++                Color tick = c.GetBrightness() > 0.55f ? Color.FromArgb(20, 22, 28) : Color.White;
++                using (var pen = new Pen(Theme.A((int)(255 * svc), tick), 2.2f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                     g.DrawLines(pen, new[] { new PointF(r.X + r.Width * 0.29f, r.Y + r.Height * 0.53f), new PointF(r.X + r.Width * 0.44f, r.Y + r.Height * 0.68f), new PointF(r.X + r.Width * 0.72f, r.Y + r.Height * 0.34f) });
+             }
+-            else if (i == hot)
++            int ha = (int)(170 * hv * (1 - svc));
++            if (ha > 3)
+             {
+                 var ring = r; ring.Inflate((int)(3 * k), (int)(3 * k));
+-                using (var pen = new Pen(Theme.A(170, Theme.Muted), 1.5f * k)) g.DrawEllipse(pen, ring);
++                using (var pen = new Pen(Theme.A(ha, Theme.Muted), 1.5f * k)) g.DrawEllipse(pen, ring);
+             }
+         }
+     }
+--- orig_backup/Podruchny/Podruchny.cs	2026-12-18 10:02:00.578582269 +0000
++++ proj/podruchny-main/Podruchny/Podruchny.cs	2026-12-18 10:05:22.607906444 +0000
+@@ -385,7 +385,7 @@
+     Panel buildPage;
+     Panel pageTranslate, pageTools, pageHapp, pageMusic, pageSettings, pageCursor;
+     RoundButton navTranslate, navTools, navHapp, navMusic, navSettings, navCursor;
+-    System.Windows.Forms.Timer pageAnimTimer; Stopwatch pageAnimClock; Panel animatingPage; Label cursorStatus;
++    Label cursorStatus;
+     Label trackTitle, trackArtist;
+ 
+     // wallpapers and appearance
+@@ -449,7 +449,7 @@
+         navTools = Nav(sidebar, "Автокликер", 158, 1, ShowToolsPage);
+         navMusic = Nav(sidebar, "Музыка", 208, 2, ShowMusicPage);
+         navHapp = Nav(sidebar, "Happ", 258, 3, ShowHappPage);
+-        navCursor = Nav(sidebar, "Курсоры", 308, 4, ShowCursorPage);
++        navCursor = Nav(sidebar, "Курсоры", 308, 5, ShowCursorPage);
+         navSettings = Nav(sidebar, "Настройки", 540, 4, ShowSettingsPage);
+         sidebar.Controls.Add(new Label { Text = "Все горячие клавиши", Left = 20, Top = 666, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
+         sidebar.Controls.Add(new Label { Text = "Версия " + Updater.CurrentText, Left = 20, Top = 630, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
+@@ -666,41 +666,14 @@
+     void ActivatePage(Panel page, RoundButton selected)
+     {
+         if (page == null) return;
++        bool same = currentPage == page && page.Visible;   // повторный клик по той же вкладке не перезапускает анимацию
+         currentPage = page;
++        page.Left = 240;
+         pageTranslate.Visible = page == pageTranslate; pageTools.Visible = page == pageTools; pageHapp.Visible = page == pageHapp;
+         pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings; pageCursor.Visible = page == pageCursor;
+-        foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) { b.Active = b == selected; b.Invalidate(); }
+-        // Анимация привязана ко времени, а не к количеству кадров: при кратких
+-        // задержках UI скорость не скачет и движение остаётся равномерным.
+-        if (pageAnimTimer == null)
+-        {
+-            pageAnimTimer = new System.Windows.Forms.Timer();
+-            pageAnimTimer.Interval = 10;
+-            pageAnimTimer.Tick += AnimatePageTick;
+-        }
+-        pageAnimTimer.Stop();
+-        animatingPage = page;
+-        page.Left = 258;
+-        pageAnimClock = Stopwatch.StartNew();
+-        pageAnimTimer.Start();
+-    }
+-    void AnimatePageTick(object sender, EventArgs e)
+-    {
+-        if (animatingPage == null) { pageAnimTimer.Stop(); return; }
+-        const double duration = 420.0;
+-        double t = Math.Min(1.0, pageAnimClock.Elapsed.TotalMilliseconds / duration);
+-        // Quintic ease-in-out: мягкий разгон и такое же мягкое торможение.
+-        double eased = t < 0.5
+-            ? 16.0 * t * t * t * t * t
+-            : 1.0 - Math.Pow(-2.0 * t + 2.0, 5.0) / 2.0;
+-        animatingPage.Left = 240 + (int)Math.Round(18.0 * (1.0 - eased));
+-        if (t >= 1.0)
+-        {
+-            animatingPage.Left = 240;
+-            animatingPage = null;
+-            pageAnimTimer.Stop();
+-            pageAnimClock = null;
+-        }
++        foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) b.Active = b == selected;
++        // карточки страницы по очереди всплывают на место (см. Entrance в UiKit.cs)
++        if (!same) Entrance.Play(page);
+     }
+     void ShowTranslatePage() { ActivatePage(pageTranslate, navTranslate); }
+     void ShowToolsPage() { ActivatePage(pageTools, navTools); }
+@@ -714,8 +687,11 @@
+     }
+     void ShowSettingsTab(int i)
+     {
++        Panel target = i == 0 ? setLook : i == 1 ? setWall : i == 2 ? setTabs : setUpd;
++        bool changed = !target.Visible;
+         setLook.Visible = i == 0; setWall.Visible = i == 1; setTabs.Visible = i == 2; setUpd.Visible = i == 3;
+         settingsTabs.Selected = i;
++        if (changed) Entrance.Play(target);
+     }
+     void ShowFirstVisible()
+     {
+@@ -1679,7 +1655,6 @@
+         CloseOverlay(); StopClicker(); Unregister(); Save_();
+         wall.Dispose();
+         if (trackRevealTimer != null) { trackRevealTimer.Stop(); trackRevealTimer.Dispose(); }
+-        if (pageAnimTimer != null) { pageAnimTimer.Stop(); pageAnimTimer.Dispose(); }
+         if (trackCover != null && trackCover.Image != null) trackCover.Image.Dispose();
+         base.OnFormClosing(e);
+     }

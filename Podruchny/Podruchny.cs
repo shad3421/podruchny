@@ -385,7 +385,7 @@ class MainForm : Form
     Panel buildPage;
     Panel pageTranslate, pageTools, pageHapp, pageMusic, pageSettings, pageCursor;
     RoundButton navTranslate, navTools, navHapp, navMusic, navSettings, navCursor;
-    System.Windows.Forms.Timer pageAnimTimer; Stopwatch pageAnimClock; Panel animatingPage; Label cursorStatus;
+    Label cursorStatus;
     Label trackTitle, trackArtist;
 
     // wallpapers and appearance
@@ -449,7 +449,7 @@ class MainForm : Form
         navTools = Nav(sidebar, "Автокликер", 158, 1, ShowToolsPage);
         navMusic = Nav(sidebar, "Музыка", 208, 2, ShowMusicPage);
         navHapp = Nav(sidebar, "Happ", 258, 3, ShowHappPage);
-        navCursor = Nav(sidebar, "Курсоры", 308, 4, ShowCursorPage);
+        navCursor = Nav(sidebar, "Курсоры", 308, 5, ShowCursorPage);
         navSettings = Nav(sidebar, "Настройки", 540, 4, ShowSettingsPage);
         sidebar.Controls.Add(new Label { Text = "Все горячие клавиши", Left = 20, Top = 666, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
         sidebar.Controls.Add(new Label { Text = "Версия " + Updater.CurrentText, Left = 20, Top = 630, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
@@ -666,41 +666,14 @@ class MainForm : Form
     void ActivatePage(Panel page, RoundButton selected)
     {
         if (page == null) return;
+        bool same = currentPage == page && page.Visible;   // повторный клик по той же вкладке не перезапускает анимацию
         currentPage = page;
+        page.Left = 240;
         pageTranslate.Visible = page == pageTranslate; pageTools.Visible = page == pageTools; pageHapp.Visible = page == pageHapp;
         pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings; pageCursor.Visible = page == pageCursor;
-        foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) { b.Active = b == selected; b.Invalidate(); }
-        // Анимация привязана ко времени, а не к количеству кадров: при кратких
-        // задержках UI скорость не скачет и движение остаётся равномерным.
-        if (pageAnimTimer == null)
-        {
-            pageAnimTimer = new System.Windows.Forms.Timer();
-            pageAnimTimer.Interval = 10;
-            pageAnimTimer.Tick += AnimatePageTick;
-        }
-        pageAnimTimer.Stop();
-        animatingPage = page;
-        page.Left = 258;
-        pageAnimClock = Stopwatch.StartNew();
-        pageAnimTimer.Start();
-    }
-    void AnimatePageTick(object sender, EventArgs e)
-    {
-        if (animatingPage == null) { pageAnimTimer.Stop(); return; }
-        const double duration = 420.0;
-        double t = Math.Min(1.0, pageAnimClock.Elapsed.TotalMilliseconds / duration);
-        // Quintic ease-in-out: мягкий разгон и такое же мягкое торможение.
-        double eased = t < 0.5
-            ? 16.0 * t * t * t * t * t
-            : 1.0 - Math.Pow(-2.0 * t + 2.0, 5.0) / 2.0;
-        animatingPage.Left = 240 + (int)Math.Round(18.0 * (1.0 - eased));
-        if (t >= 1.0)
-        {
-            animatingPage.Left = 240;
-            animatingPage = null;
-            pageAnimTimer.Stop();
-            pageAnimClock = null;
-        }
+        foreach (var b in new[] { navTranslate, navTools, navHapp, navMusic, navCursor, navSettings }) b.Active = b == selected;
+        // карточки страницы по очереди всплывают на место (см. Entrance в UiKit.cs)
+        if (!same) Entrance.Play(page);
     }
     void ShowTranslatePage() { ActivatePage(pageTranslate, navTranslate); }
     void ShowToolsPage() { ActivatePage(pageTools, navTools); }
@@ -714,8 +687,11 @@ class MainForm : Form
     }
     void ShowSettingsTab(int i)
     {
+        Panel target = i == 0 ? setLook : i == 1 ? setWall : i == 2 ? setTabs : setUpd;
+        bool changed = !target.Visible;
         setLook.Visible = i == 0; setWall.Visible = i == 1; setTabs.Visible = i == 2; setUpd.Visible = i == 3;
         settingsTabs.Selected = i;
+        if (changed) Entrance.Play(target);
     }
     void ShowFirstVisible()
     {
@@ -1679,7 +1655,6 @@ class MainForm : Form
         CloseOverlay(); StopClicker(); Unregister(); Save_();
         wall.Dispose();
         if (trackRevealTimer != null) { trackRevealTimer.Stop(); trackRevealTimer.Dispose(); }
-        if (pageAnimTimer != null) { pageAnimTimer.Stop(); pageAnimTimer.Dispose(); }
         if (trackCover != null && trackCover.Image != null) trackCover.Image.Dispose();
         base.OnFormClosing(e);
     }
