@@ -103,16 +103,24 @@ static class Entrance
     public static void Play(Control page)
     {
         if (page == null) return;
+        ScrollView sv = null;
+        foreach (Control c in page.Controls) { sv = c as ScrollView; if (sv != null) break; }
         // то, что ещё не доехало на этой странице, сразу ставим на место
         for (int i = items.Count - 1; i >= 0; i--)
         {
             var kv = items[i];
             if (kv.Key.IsDisposed || !kv.Value.Running) { items.RemoveAt(i); continue; }
-            if (kv.Key.Parent == page) { kv.Value.Jump(1); items.RemoveAt(i); }
+            if (kv.Key.Parent == page || (sv != null && kv.Key.Parent == sv.Content)) { kv.Value.Jump(1); items.RemoveAt(i); }
         }
+        // положение элемента на странице (для порядка появления); карточки внутри прокручиваемой области считаем отдельно
         var kids = new List<Control>();
-        foreach (Control c in page.Controls) if (c.Visible && c.Dock == DockStyle.None) kids.Add(c);
-        kids.Sort((a, b) => a.Top != b.Top ? a.Top.CompareTo(b.Top) : a.Left.CompareTo(b.Left));
+        var pos = new Dictionary<Control, int>();
+        foreach (Control c in page.Controls)
+            if (c.Visible && c.Dock == DockStyle.None && !(c is ScrollView)) { kids.Add(c); pos[c] = c.Top; }
+        if (sv != null)
+            foreach (Control c in sv.Content.Controls)
+                if (c.Visible && c.Dock == DockStyle.None) { kids.Add(c); pos[c] = c.Top + sv.Top + sv.Content.Top; }
+        kids.Sort((a, b) => pos[a] != pos[b] ? pos[a].CompareTo(pos[b]) : a.Left.CompareTo(b.Left));
 
         double k = Theme.K;
         int rise = (int)Math.Round(18 * k), step = -1, prevTop = int.MinValue / 2;
@@ -120,8 +128,8 @@ static class Entrance
         {
             Control ctl = c;
             int rest = ctl.Top;
-            if (rest - prevTop > 10 * k) step++;          // элементы одной строки стартуют вместе
-            prevTop = rest;
+            if (pos[ctl] - prevTop > 10 * k) step++;          // элементы одной строки стартуют вместе
+            prevTop = pos[ctl];
             var tw = new Tween(ctl, 0, Motion.OutQuart);
             tw.OnValue = v => ctl.Top = rest + (int)Math.Round(rise * (1 - v));
             tw.Jump(0);
@@ -362,7 +370,12 @@ static class Backdrop
 
     public static void Paint(Graphics g, Control c, bool includeSelf)
     {
-        Rectangle r = new Rectangle(Point.Empty, c.ClientSize);
+        Paint(g, c, includeSelf, new Rectangle(Point.Empty, c.ClientSize));
+    }
+
+    // area — часть клиентской области контрола, которую нужно закрасить (для длинных прокручиваемых областей)
+    public static void Paint(Graphics g, Control c, bool includeSelf, Rectangle r)
+    {
         if (r.Width <= 0 || r.Height <= 0) return;
         Bitmap frame = Engine != null ? Engine.Frame : null;
         if (frame == null)
@@ -373,7 +386,7 @@ static class Backdrop
         {
             Point o = Point.Empty;
             for (Control p = c; p != null && !(p is Form); p = p.Parent) { o.X += p.Left; o.Y += p.Top; }
-            g.DrawImage(frame, r, o.X, o.Y, r.Width, r.Height, GraphicsUnit.Pixel);
+            g.DrawImage(frame, r, o.X + r.X, o.Y + r.Y, r.Width, r.Height, GraphicsUnit.Pixel);
         }
         var chain = new List<IBackdrop>();
         for (Control p = includeSelf ? c : c.Parent; p != null && !(p is Form); p = p.Parent)
@@ -417,6 +430,136 @@ class Surface : Panel, IBackdrop
     }
     public virtual Color Tint { get { return Color.Transparent; } }
     protected override void OnPaintBackground(PaintEventArgs e) { Backdrop.Paint(e.Graphics, this, true); }
+}
+
+// ---------- прокручиваемая область без системной полосы ----------
+// Системный AutoScroll сдвигает уже нарисованные пиксели вместе с фоном-обоями, из-за чего карточки «дёргаются».
+// Здесь содержимое двигается целиком и перерисовывается за один проход, а обои остаются на месте.
+class ScrollContent : Surface
+{
+    public ScrollView Owner;
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        int vh = Parent != null ? Parent.Height : Height;
+        Rectangle vis = Rectangle.Intersect(ClientRectangle, new Rectangle(0, -Top, Width, vh));
+        vis = Rectangle.Intersect(vis, e.ClipRectangle);
+        if (vis.Width > 0 && vis.Height > 0) Backdrop.Paint(e.Graphics, this, true, vis);
+    }
+    protected override void OnPaint(PaintEventArgs e) { if (Owner != null) Owner.PaintBar(e.Graphics); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && Owner != null && Owner.BarHit(e.X)) Owner.BeginDrag();
+        base.OnMouseDown(e);
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (Owner != null) { if (Owner.Dragging) Owner.DragTo(); else Cursor = Owner.BarHit(e.X) ? Cursors.Hand : Cursors.Default; }
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseUp(MouseEventArgs e) { if (Owner != null) Owner.EndDrag(); base.OnMouseUp(e); }
+}
+
+class ScrollView : Surface
+{
+    [DllImport("user32.dll", EntryPoint = "SendMessage")] static extern IntPtr SendMsg(IntPtr h, int msg, IntPtr w, IntPtr l);
+    public readonly ScrollContent Content = new ScrollContent();
+    readonly Tween pos;
+    double target;
+    bool drag;
+    public bool Dragging { get { return drag; } }
+
+    public ScrollView()
+    {
+        Content.Owner = this;
+        Controls.Add(Content);
+        pos = new Tween(this, 0, Motion.OutCubic);
+        pos.OnValue = v => Apply((int)Math.Round(v));
+        WheelRouter.Register(this);
+    }
+    int MaxScroll { get { return Math.Max(0, Content.Height - Height); } }
+    int Current { get { return -Content.Top; } }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        Content.Width = Width;
+        if (Current > MaxScroll) { target = MaxScroll; pos.Jump(MaxScroll); }
+    }
+
+    void Apply(int y)
+    {
+        y = Math.Max(0, Math.Min(MaxScroll, y));
+        if (Content.Top == -y) return;
+        bool live = IsHandleCreated && Visible;
+        if (live) SendMsg(Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);   // WM_SETREDRAW off: не показываем промежуточный кадр
+        Content.Top = -y;
+        if (live) SendMsg(Handle, 0x000B, new IntPtr(1), IntPtr.Zero);
+        Content.Invalidate(true);
+        if (live) Content.Update();
+    }
+
+    public void ScrollBy(double px)
+    {
+        target = Math.Max(0, Math.Min(MaxScroll, target + px));
+        pos.To(target, 220);
+    }
+    public void Reset() { target = 0; pos.Jump(0); }
+
+    // колесо мыши; true — событие обработано
+    public bool WheelBy(int delta)
+    {
+        if (MaxScroll <= 0) return false;
+        ScrollBy(-delta / 120.0 * 90 * Theme.K);
+        return true;
+    }
+
+    float ThumbH { get { return Math.Max(28 * Theme.K, Height * (float)Height / Math.Max(1, Content.Height)); } }
+    public bool BarHit(int contentX) { return MaxScroll > 0 && contentX >= Width - 22 * Theme.K; }
+    public void BeginDrag() { drag = true; DragTo(); }
+    public void EndDrag() { if (drag) { drag = false; Content.Invalidate(); } }
+    public void DragTo()
+    {
+        float th = ThumbH;
+        double y = PointToClient(Cursor.Position).Y - th / 2;
+        double t = y / Math.Max(1, Height - th);
+        double v = Math.Max(0, Math.Min(1, t)) * MaxScroll;
+        target = v;
+        pos.Jump(v);
+    }
+
+    public void PaintBar(Graphics g)
+    {
+        if (MaxScroll <= 0) return;
+        float k = Theme.K, th = ThumbH;
+        double frac = (double)Current / MaxScroll;
+        float y = Current + 3 * k + (float)((Height - th - 6 * k) * frac);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.Fill(g, new Rectangle(Width - (int)(11 * k), (int)y, (int)(4 * k), (int)th), (int)(2 * k), Theme.A(drag ? 210 : 120, Theme.Muted));
+    }
+}
+
+// Колесо мыши для ScrollView: перехватывается на уровне приложения, чтобы прокручивать страницу над любым элементом
+// (кроме ползунков и эквалайзера, которые используют колесо сами, и открытых списков).
+class WheelRouter : IMessageFilter
+{
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    static WheelRouter inst;
+    public static void Register(ScrollView v)
+    {
+        if (inst == null) { inst = new WheelRouter(); Application.AddMessageFilter(inst); }
+    }
+    public bool PreFilterMessage(ref Message m)
+    {
+        if (m.Msg != 0x020A) return false;
+        Control c = Control.FromHandle(WindowFromPoint(Cursor.Position));
+        for (Control p = c; p != null; p = p.Parent)
+        {
+            if (p is EqPanel || p is Slider) return false;
+            var sv = p as ScrollView;
+            if (sv != null) return sv.WheelBy((short)((long)m.WParam >> 16));
+        }
+        return false;
+    }
 }
 
 class Sidebar : Surface

@@ -421,6 +421,7 @@ class MainForm : Form
     ComboBox micCombo, outCombo; Toggle monToggle; RoundButton voiceStart; LevelMeter meter;
     System.Windows.Forms.Timer voiceTimer; ToolStripMenuItem trayVoiceItem;
     int voicePreset, voiceEffect; bool voiceBuilding;
+    ScrollView voiceView;
     bool studioOn; RoundButton studioBtn; Slider stNoise, stComp, stClar; Label stNoiseV, stCompV, stClarV;
     bool animSetting = true;
 
@@ -963,8 +964,12 @@ class MainForm : Form
     void BuildVoicePage()
     {
         buildPage = pageVoice;
-        pageVoice.AutoScroll = true;
         Header(pageVoice, "Голос", "Меняет голос микрофона в реальном времени: студийный шумодав, пресеты, высота тона и эквалайзер");
+        // всё содержимое — в собственной прокручиваемой области под заголовком (см. ScrollView в UiKit.cs)
+        voiceView = new ScrollView { Left = 0, Top = 100, Width = 780, Height = 580 };
+        voiceView.Content.Height = 782;
+        pageVoice.Controls.Add(voiceView);
+        buildPage = voiceView.Content;
         voiceBuilding = true;
 
         int n;
@@ -979,7 +984,7 @@ class MainForm : Form
         // пресеты
         // студийный микрофон: одна кнопка включает всю цепочку
         studioOn = Get("vstudio", "0") == "1";
-        var gs = Section("Студийный микрофон", 104, 190);
+        var gs = Section("Студийный микрофон", 4, 190);
         studioBtn = Btn(gs, "", 20, 44, 300, ToggleStudio);
         studioBtn.Height = 38;
         Lbl(gs, "Срез низов, шумодав, компрессор, деэссер, лимитер", 340, 54);
@@ -988,7 +993,7 @@ class MainForm : Form
         stClar = StudioSlider(gs, "Чёткость голоса", 152, "vclar", 50, out stClarV);
         UpdateStudioButton();
 
-        var gp = Section("Голос", 302, 142);
+        var gp = Section("Голос", 202, 142);
         for (int i = 0; i < VoicePresets.Names.Length; i++)
         {
             int idx = i;
@@ -998,7 +1003,7 @@ class MainForm : Form
         }
 
         // эквалайзер и высота
-        var ge = Section("Эквалайзер", 452, 206);
+        var ge = Section("Эквалайзер", 352, 206);
         eqPanel = new EqPanel { Left = 20, Top = 44, Width = 684, Height = 122 };
         eqPanel.SetGains(eqv);
         eqPanel.Changed += (s, e) => { if (!voiceBuilding) PushVoice(); };
@@ -1014,7 +1019,7 @@ class MainForm : Form
         ge.Controls.Add(pitchSlider); ge.Controls.Add(pitchValue);
 
         // устройства и запуск
-        var gd = Section("Устройства", 666, 196);
+        var gd = Section("Устройства", 566, 196);
         Lbl(gd, "Микрофон", 20, 50);
         micCombo = Combo(gd, 200, 44, new[] { "По умолчанию|-1" }, "0");
         Lbl(gd, "Вывод (куда отправить)", 20, 88);
