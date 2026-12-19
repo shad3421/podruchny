@@ -1119,7 +1119,18 @@ class MainForm : Form
         UpdateStudioButton();
         PushStudio(); Save_();
         if (!studioOn) { status.Text = "Студийная обработка выключена"; return; }
-        if (!voice.Running) { ToggleVoice(); return; }   // нет запущенного звука — запускаем сразу
+        if (!voice.Running)
+        {
+            // Автозапуск только если голос уходит на виртуальный кабель. Иначе он пошёл бы в динамики/наушники — вы бы слышали себя.
+            int outDev; int.TryParse(Code(outCombo), out outDev);
+            if (outDev < 0)
+            {
+                status.Text = "Студийный звук включён. Чтобы он заработал, выберите «Вывод» — виртуальный кабель (например CABLE Input) — и нажмите «Включить изменение голоса». На динамики по умолчанию я его не запускаю: вы бы слышали себя.";
+                return;
+            }
+            ToggleVoice();
+            return;
+        }
         status.Text = "Студийная обработка включена: шумодав, компрессор и коррекция тембра работают на лету.";
     }
     void ApplyVoicePreset(int i)
