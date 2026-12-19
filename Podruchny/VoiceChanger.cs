@@ -209,6 +209,104 @@ class Reverb
     }
 }
 
+// ---------- студийная обработка микрофона ----------
+// Цепочка как у студийного микрофона: срез низов (гул, «бубнёж»), шумоподавление (адаптивный гейт + динамический
+// фильтр шипения), коррекция тембра, деэссер (убирает «с»), компрессор и лимитер.
+class StudioParams
+{
+    public bool On;
+    public float Noise, Comp, Clarity;   // 0..1
+}
+
+class StudioChain
+{
+    const int Rate = VoiceEngine.Rate, Look = 220;   // 220 отсчётов ≈ 5 мс «взгляда вперёд», чтобы гейт не срезал начало слов
+    readonly Biquad hp1 = new Biquad(), hp2 = new Biquad(), hiss = new Biquad();
+    readonly Biquad mud = new Biquad(), pres = new Biquad(), air = new Biquad(), sibHp = new Biquad();
+    readonly float[] delay = new float[512];
+    int dw, hold, lpCount;
+    float env, floorLevel = 0.01f, gain = 1f, floorGain = 1f, mult = 3f, noise;
+    float grDb, sibEnv, thrDb, ratio, makeup, aA, aR;
+    bool compOn;
+
+    public void Configure(float n, float c, float cl)
+    {
+        noise = n;
+        hp1.HighPass(Rate, 85); hp2.HighPass(Rate, 85);
+        sibHp.HighPass(Rate, 5500);
+        mud.Peaking(Rate, 250, -1.5 - 2.0 * cl, 0.8);
+        pres.Peaking(Rate, 3200, 4.0 * cl, 0.8);
+        air.HighShelf(Rate, 10000, 3.0 * cl);
+        floorGain = (float)Math.Pow(10, -(6 + 24 * n) / 20.0);
+        mult = 1.6f + 2.4f * n;
+        compOn = c > 0.02f;
+        thrDb = -12f - 14f * c;
+        ratio = 1.5f + 3.5f * c;
+        makeup = -thrDb * (1f - 1f / ratio) * 0.5f;
+        aA = (float)Math.Exp(-1.0 / (0.006 * Rate));
+        aR = (float)Math.Exp(-1.0 / (0.12 * Rate));
+    }
+
+    // до смены голоса: срез низов + шумоподавление
+    public float Pre(float x)
+    {
+        x = hp2.Process(hp1.Process(x));
+        float ax = x < 0 ? -x : x;
+        env = ax > env ? env + (ax - env) * 0.2f : env * 0.9995f;
+        // уровень шума: быстро падает в паузах, медленно растёт (речь за шум не принимается)
+        floorLevel = env < floorLevel ? floorLevel + (env - floorLevel) * 0.01f : floorLevel * 1.000008f;
+        if (floorLevel > 0.05f) floorLevel = 0.05f;
+        if (floorLevel < 0.0004f) floorLevel = 0.0004f;
+
+        delay[dw] = x;
+        float d = delay[(dw - Look) & 511];
+        dw = (dw + 1) & 511;
+        if (noise < 0.02f) return d;
+
+        float thr = Math.Max(floorLevel * mult, 0.0025f);
+        bool open = env > thr;
+        if (open) hold = 4410; else if (hold > 0) hold--;   // удержание ~100 мс, чтобы не «глотать» хвосты слов
+        float target = (open || hold > 0) ? 1f : floorGain;
+        gain += (target - gain) * (target > gain ? 0.02f : 0.0004f);
+        float y = d * gain;
+
+        // шипение: чем тише, тем сильнее срезаются верха
+        if (++lpCount >= 64)
+        {
+            lpCount = 0;
+            float t = (gain - floorGain) / Math.Max(0.001f, 1f - floorGain);
+            if (t > 0.98f) hiss.Bypass = true;
+            else hiss.LowPass(Rate, 2800 + 11000 * Math.Max(0f, t));
+        }
+        return hiss.Process(y);
+    }
+
+    // после смены голоса и эквалайзера: тембр, деэссер, компрессор
+    public float Post(float y)
+    {
+        y = air.Process(pres.Process(mud.Process(y)));
+
+        float sib = sibHp.Process(y);
+        float a = sib < 0 ? -sib : sib;
+        sibEnv = a > sibEnv ? sibEnv + (a - sibEnv) * 0.3f : sibEnv * 0.998f;
+        if (sibEnv > 0.03f) y -= sib * Math.Min(0.75f, (sibEnv - 0.03f) / sibEnv);
+
+        if (compOn)
+        {
+            float ay = y < 0 ? -y : y;
+            if (ay < 1e-5f) ay = 1e-5f;
+            float over = 20f * (float)Math.Log10(ay) - thrDb, target;
+            const float knee = 6f;
+            if (over <= -knee / 2) target = 0;
+            else if (over >= knee / 2) target = -over * (1f - 1f / ratio);
+            else { float t = over + knee / 2; target = -(1f - 1f / ratio) * t * t / (2 * knee); }
+            grDb = target + (grDb - target) * (target < grDb ? aA : aR);
+            y *= (float)Math.Pow(10, (grDb + makeup) / 20.0);
+        }
+        return y;
+    }
+}
+
 class VoiceParams
 {
     public float Pitch;                       // полутоны, -12..+12
@@ -309,6 +407,9 @@ class VoiceEngine
 
     volatile VoiceParams cur = new VoiceParams();
     VoiceParams applied;
+    volatile StudioParams curStudio = new StudioParams();
+    StudioParams appliedStudio;
+    readonly StudioChain studio = new StudioChain();
     Thread thread;
     volatile bool stop;
     AutoResetEvent evt;
@@ -362,6 +463,11 @@ class VoiceEngine
         var p = new VoiceParams { Pitch = pitchSemitones, Effect = effect };
         for (int i = 0; i < 5; i++) p.Eq[i] = eqDb[i];
         cur = p;
+    }
+
+    public void SetStudio(bool on, int noise, int comp, int clarity)
+    {
+        curStudio = new StudioParams { On = on, Noise = noise / 100f, Comp = comp / 100f, Clarity = clarity / 100f };
     }
 
     // inDev/outDev: -1 = устройство по умолчанию; monDev: -2 = не слушать себя, -1 = по умолчанию
@@ -477,6 +583,9 @@ class VoiceEngine
     {
         VoiceParams p = cur;
         if (p != applied) Apply(p);
+        StudioParams sp = curStudio;
+        if (sp != appliedStudio) { studio.Configure(sp.Noise, sp.Comp, sp.Clarity); appliedStudio = sp; }
+        bool st = sp.On;
         bool shift = Math.Abs(p.Pitch) > 0.05f;
         int fx = p.Effect;
         float peak = 0;
@@ -485,6 +594,7 @@ class VoiceEngine
             float x = src[i] / 32768f;
             float ax = x < 0 ? -x : x;
             if (ax > peak) peak = ax;
+            if (st) x = studio.Pre(x);
             float y = shift ? pitch.Process(x, ratio) : x;
             for (int b = 0; b < 5; b++) y = eq[b].Process(y);
             if (fx == VoicePresets.FxRobot)
@@ -502,6 +612,7 @@ class VoiceEngine
             {
                 y = reverb.Process(y);
             }
+            if (st) y = studio.Post(y);
             // мягкий ограничитель, чтобы не было щелчков при перегрузке
             if (y > 0.8f) y = 0.8f + 0.2f * (float)Math.Tanh((y - 0.8f) / 0.2f);
             else if (y < -0.8f) y = -0.8f + 0.2f * (float)Math.Tanh((y + 0.8f) / 0.2f);

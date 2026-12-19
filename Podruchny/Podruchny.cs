@@ -421,6 +421,7 @@ class MainForm : Form
     ComboBox micCombo, outCombo; Toggle monToggle; RoundButton voiceStart; LevelMeter meter;
     System.Windows.Forms.Timer voiceTimer; ToolStripMenuItem trayVoiceItem;
     int voicePreset, voiceEffect; bool voiceBuilding;
+    bool studioOn; RoundButton studioBtn; Slider stNoise, stComp, stClar; Label stNoiseV, stCompV, stClarV;
     bool animSetting = true;
 
     public MainForm()
@@ -600,7 +601,7 @@ class MainForm : Form
         buildPage = setTabs;
         var gt = Section("Вкладки в боковом меню", 0, 330);
         string[] tabNames = { "Перевод экрана", "Автокликер", "Музыка", "Курсоры", "Голос" };
-        string[] tabInfo = { "Перевод текста с экрана", "Нажимает кнопку мыши или клавишу", "Узнаёт песню, которая играет на компьютере", "Установка своего курсора Windows", "Меняет голос микрофона: высокий, низкий, эквалайзер" };
+        string[] tabInfo = { "Перевод текста с экрана", "Нажимает кнопку мыши или клавишу", "Узнаёт песню, которая играет на компьютере", "Установка своего курсора Windows", "Меняет голос микрофона и чистит звук: шумодав, студийная обработка, эквалайзер" };
         int[] tabIcon = { 0, 1, 2, 5, 6 };
         for (int i = 0; i < 5; i++)
         {
@@ -962,7 +963,8 @@ class MainForm : Form
     void BuildVoicePage()
     {
         buildPage = pageVoice;
-        Header(pageVoice, "Голос", "Меняет голос микрофона в реальном времени: пресеты, высота тона и эквалайзер");
+        pageVoice.AutoScroll = true;
+        Header(pageVoice, "Голос", "Меняет голос микрофона в реальном времени: студийный шумодав, пресеты, высота тона и эквалайзер");
         voiceBuilding = true;
 
         int n;
@@ -975,7 +977,18 @@ class MainForm : Form
             for (int i = 0; i < 5; i++) if (int.TryParse(saved[i], out n)) eqv[i] = Math.Max(-EqPanel.Range, Math.Min(EqPanel.Range, n));
 
         // пресеты
-        var gp = Section("Голос", 104, 142);
+        // студийный микрофон: одна кнопка включает всю цепочку
+        studioOn = Get("vstudio", "0") == "1";
+        var gs = Section("Студийный микрофон", 104, 190);
+        studioBtn = Btn(gs, "", 20, 44, 300, ToggleStudio);
+        studioBtn.Height = 38;
+        Lbl(gs, "Срез низов, шумодав, компрессор, деэссер, лимитер", 340, 54);
+        stNoise = StudioSlider(gs, "Шумоподавление", 96, "vnoise", 60, out stNoiseV);
+        stComp = StudioSlider(gs, "Компрессия", 124, "vcomp", 50, out stCompV);
+        stClar = StudioSlider(gs, "Чёткость голоса", 152, "vclar", 50, out stClarV);
+        UpdateStudioButton();
+
+        var gp = Section("Голос", 302, 142);
         for (int i = 0; i < VoicePresets.Names.Length; i++)
         {
             int idx = i;
@@ -985,7 +998,7 @@ class MainForm : Form
         }
 
         // эквалайзер и высота
-        var ge = Section("Эквалайзер", 254, 206);
+        var ge = Section("Эквалайзер", 452, 206);
         eqPanel = new EqPanel { Left = 20, Top = 44, Width = 684, Height = 122 };
         eqPanel.SetGains(eqv);
         eqPanel.Changed += (s, e) => { if (!voiceBuilding) PushVoice(); };
@@ -1001,7 +1014,7 @@ class MainForm : Form
         ge.Controls.Add(pitchSlider); ge.Controls.Add(pitchValue);
 
         // устройства и запуск
-        var gd = Section("Устройства", 468, 196);
+        var gd = Section("Устройства", 666, 196);
         Lbl(gd, "Микрофон", 20, 50);
         micCombo = Combo(gd, 200, 44, new[] { "По умолчанию|-1" }, "0");
         Lbl(gd, "Вывод (куда отправить)", 20, 88);
@@ -1069,7 +1082,41 @@ class MainForm : Form
         int v = pitchSlider.Value;
         pitchValue.Text = v > 0 ? "+" + v : v.ToString();
     }
-    void PushVoice() { voice.SetParams(pitchSlider.Value, eqPanel.Gains, voiceEffect); }
+    void PushVoice() { voice.SetParams(pitchSlider.Value, eqPanel.Gains, voiceEffect); PushStudio(); }
+    void PushStudio()
+    {
+        if (stNoise == null || stComp == null || stClar == null) return;
+        voice.SetStudio(studioOn, stNoise.Value, stComp.Value, stClar.Value);
+    }
+    Slider StudioSlider(Control p, string text, int y, string key, int def, out Label valueLabel)
+    {
+        int v;
+        if (!int.TryParse(Get(key, def.ToString()), out v)) v = def;
+        Lbl(p, text, 20, y + 6);
+        var sl = new Slider { Left = 200, Top = y, Width = 430, Minimum = 0, Maximum = 100 };
+        sl.Value = Math.Max(0, Math.Min(100, v));
+        var lab = new Label { Left = 638, Top = y + 6, Width = 46, Height = 20, TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Text, BackColor = Color.Transparent, Text = sl.Value + "%" };
+        sl.ValueChanged += (s, e) => { lab.Text = sl.Value + "%"; if (!voiceBuilding) PushStudio(); };
+        sl.Committed += (s, e) => Save_();
+        p.Controls.Add(sl); p.Controls.Add(lab);
+        valueLabel = lab;
+        return sl;
+    }
+    void UpdateStudioButton()
+    {
+        studioBtn.Text = studioOn ? "Студийный звук: включён" : "Студийный звук: выключен";
+        studioBtn.Primary = !studioOn;
+        studioBtn.Invalidate();
+    }
+    void ToggleStudio()
+    {
+        studioOn = !studioOn;
+        UpdateStudioButton();
+        PushStudio(); Save_();
+        if (!studioOn) { status.Text = "Студийная обработка выключена"; return; }
+        if (!voice.Running) { ToggleVoice(); return; }   // нет запущенного звука — запускаем сразу
+        status.Text = "Студийная обработка включена: шумодав, компрессор и коррекция тембра работают на лету.";
+    }
     void ApplyVoicePreset(int i)
     {
         voicePreset = i; voiceEffect = VoicePresets.Effect[i];
@@ -1092,6 +1139,11 @@ class MainForm : Form
         if (mi != null) cfg["vin"] = mi;
         if (mo != null) cfg["vout"] = mo;
         cfg["vmon"] = monToggle.Checked ? "1" : "0";
+        if (stNoise != null && stComp != null && stClar != null)
+        {
+            cfg["vstudio"] = studioOn ? "1" : "0";
+            cfg["vnoise"] = stNoise.Value.ToString(); cfg["vcomp"] = stComp.Value.ToString(); cfg["vclar"] = stClar.Value.ToString();
+        }
     }
     void ToggleVoice()
     {
