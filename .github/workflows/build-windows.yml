@@ -48,7 +48,7 @@ jobs:
             /reference:"$fw\mscorlib.dll" /reference:"$fw\System.dll" /reference:"$fw\System.Drawing.dll" `
             /reference:"$fw\System.Windows.Forms.dll" /reference:"$fw\System.Web.Extensions.dll" `
             /reference:"$fw\System.IO.Compression.dll" /reference:"$fw\System.IO.Compression.FileSystem.dll" `
-            Podruchny.cs UiKit.cs Wallpaper.cs Updater.cs Version.cs
+            Podruchny.cs UiKit.cs Wallpaper.cs Updater.cs VoiceChanger.cs Version.cs
           if ($LASTEXITCODE -ne 0) { throw "Podruchny build failed" }
 
       - name: Build installer
