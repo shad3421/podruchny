@@ -37,6 +37,7 @@
     <Compile Include="UiKit.cs" />
     <Compile Include="Wallpaper.cs" />
     <Compile Include="Updater.cs" />
+    <Compile Include="VoiceChanger.cs" />
     <Compile Include="Version.cs" />
     <None Include="music_recognizer.py" />
     <None Include="packages.config" />
