@@ -383,8 +383,8 @@ class MainForm : Form
     Stopwatch trackRevealClock;
     Point[] trackRevealTargets;
     Panel buildPage;
-    Panel pageTranslate, pageTools, pageMusic, pageSettings, pageCursor;
-    RoundButton navTranslate, navTools, navMusic, navSettings, navCursor;
+    Panel pageTranslate, pageTools, pageMusic, pageSettings, pageCursor, pageVoice;
+    RoundButton navTranslate, navTools, navMusic, navSettings, navCursor, navVoice;
     Label cursorStatus;
     Label trackTitle, trackArtist;
 
@@ -408,11 +408,19 @@ class MainForm : Form
     Panel setLook, setWall, setTabs, setUpd, currentPage;
     NotifyIcon tray; ContextMenuStrip trayMenu; ToolStripMenuItem trayClickerItem; Toggle trayToggle; bool exiting, trayHintShown;
     SoundWave musicWave; Label updVersion, updStatus; RoundButton updCheck, updInstall; Toggle updAuto; ProgressBar updBar; UpdateInfo updFound;
-    readonly bool[] tabOn = { true, true, true, true };           // translate, autoclicker, music, cursors
-    readonly Toggle[] tabToggle = new Toggle[4];
-    static readonly int[] TabHk = { HK_TRANSLATE, HK_CLICK, HK_MUSIC, -1 };   // у «Курсоров» горячей клавиши нет
-    static string TabKey(int i) { return i == 3 ? "tabcur" : "tab" + i; }
+    readonly bool[] tabOn = { true, true, true, true, true };     // translate, autoclicker, music, cursors, voice
+    readonly Toggle[] tabToggle = new Toggle[5];
+    static readonly int[] TabHk = { HK_TRANSLATE, HK_CLICK, HK_MUSIC, -1, -1 };   // у «Курсоров» и «Голоса» горячей клавиши нет
+    static string TabKey(int i) { return i == 3 ? "tabcur" : i == 4 ? "tabvoice" : "tab" + i; }
     int dimSetting = 35, glassSetting = 16;
+
+    // изменение голоса
+    readonly VoiceEngine voice = new VoiceEngine();
+    readonly RoundButton[] voiceBtn = new RoundButton[VoicePresets.Names.Length];
+    EqPanel eqPanel; Slider pitchSlider; Label pitchValue;
+    ComboBox micCombo, outCombo; Toggle monToggle; RoundButton voiceStart; LevelMeter meter;
+    System.Windows.Forms.Timer voiceTimer; ToolStripMenuItem trayVoiceItem;
+    int voicePreset, voiceEffect; bool voiceBuilding;
     bool animSetting = true;
 
     public MainForm()
@@ -450,6 +458,7 @@ class MainForm : Form
         navTools = Nav(sidebar, "Автокликер", 158, 1, ShowToolsPage);
         navMusic = Nav(sidebar, "Музыка", 208, 2, ShowMusicPage);
         navCursor = Nav(sidebar, "Курсоры", 258, 5, ShowCursorPage);
+        navVoice = Nav(sidebar, "Голос", 308, 6, ShowVoicePage);
         navSettings = Nav(sidebar, "Настройки", 540, 4, ShowSettingsPage);
         sidebar.Controls.Add(new Label { Text = "Все горячие клавиши", Left = 20, Top = 666, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
         sidebar.Controls.Add(new Label { Text = "Версия " + Updater.CurrentText, Left = 20, Top = 630, AutoSize = true, ForeColor = Theme.Muted, BackColor = Color.Transparent });
@@ -460,8 +469,8 @@ class MainForm : Form
         pageTranslate = NewPage();
         pageTools = NewPage();
         pageMusic = NewPage();
-        pageSettings = NewPage(); pageCursor = NewPage();
-        Controls.Add(pageTranslate); Controls.Add(pageTools); Controls.Add(pageMusic); Controls.Add(pageSettings); Controls.Add(pageCursor);
+        pageSettings = NewPage(); pageCursor = NewPage(); pageVoice = NewPage();
+        Controls.Add(pageTranslate); Controls.Add(pageTools); Controls.Add(pageMusic); Controls.Add(pageSettings); Controls.Add(pageCursor); Controls.Add(pageVoice);
 
         // Экран перевода
         buildPage = pageTranslate;
@@ -523,6 +532,8 @@ class MainForm : Form
         var restoreCursor = Btn(cursorCard, "Вернуть стандартный", 370, 118, 314, RestoreCursor); restoreCursor.Height = 44;
         var choosePack = Btn(cursorCard, "Установить пак курсоров (.zip)", 20, 174, 664, InstallCursorPack); choosePack.Primary = true; choosePack.Height = 44;
         Note(pageCursor, "Поддерживаются .cur и .ani. Для пакета выберите ZIP с файлами курсоров; программа распознает роли по именам файлов и применит найденные курсоры.", 400);
+
+        BuildVoicePage();
 
         // Настройки
         buildPage = pageSettings;
@@ -587,11 +598,11 @@ class MainForm : Form
 
         // --- Вкладки: что показывать в боковом меню
         buildPage = setTabs;
-        var gt = Section("Вкладки в боковом меню", 0, 276);
-        string[] tabNames = { "Перевод экрана", "Автокликер", "Музыка", "Курсоры" };
-        string[] tabInfo = { "Перевод текста с экрана", "Нажимает кнопку мыши или клавишу", "Узнаёт песню, которая играет на компьютере", "Установка своего курсора Windows" };
-        int[] tabIcon = { 0, 1, 2, 5 };
-        for (int i = 0; i < 4; i++)
+        var gt = Section("Вкладки в боковом меню", 0, 330);
+        string[] tabNames = { "Перевод экрана", "Автокликер", "Музыка", "Курсоры", "Голос" };
+        string[] tabInfo = { "Перевод текста с экрана", "Нажимает кнопку мыши или клавишу", "Узнаёт песню, которая играет на компьютере", "Установка своего курсора Windows", "Меняет голос микрофона: высокий, низкий, эквалайзер" };
+        int[] tabIcon = { 0, 1, 2, 5, 6 };
+        for (int i = 0; i < 5; i++)
         {
             int y = 54 + i * 54, idx = i;
             gt.Controls.Add(new IconBox { Kind = tabIcon[i], Left = 20, Top = y + 7, Width = 22, Height = 22 });
@@ -601,8 +612,8 @@ class MainForm : Form
             tabToggle[i].CheckedChanged += (s, e) => TabToggled(idx);
             gt.Controls.Add(tabToggle[i]);
         }
-        Note(setTabs, "Скрытая вкладка пропадает из меню, а её горячая клавиша отключается.", 288);
-        Note(setTabs, "Вкладку «Настройки» скрыть нельзя, чтобы всё можно было вернуть обратно.", 312);
+        Note(setTabs, "Скрытая вкладка пропадает из меню, а её горячая клавиша отключается.", 342);
+        Note(setTabs, "Вкладку «Настройки» скрыть нельзя, чтобы всё можно было вернуть обратно.", 366);
 
         // --- Обновления
         buildPage = setUpd;
@@ -663,8 +674,8 @@ class MainForm : Form
         currentPage = page;
         page.Left = 240;
         pageTranslate.Visible = page == pageTranslate; pageTools.Visible = page == pageTools;
-        pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings; pageCursor.Visible = page == pageCursor;
-        foreach (var b in new[] { navTranslate, navTools, navMusic, navCursor, navSettings }) b.Active = b == selected;
+        pageMusic.Visible = page == pageMusic; pageSettings.Visible = page == pageSettings; pageCursor.Visible = page == pageCursor; pageVoice.Visible = page == pageVoice;
+        foreach (var b in new[] { navTranslate, navTools, navMusic, navCursor, navVoice, navSettings }) b.Active = b == selected;
         // карточки страницы по очереди всплывают на место (см. Entrance в UiKit.cs)
         if (!same) Entrance.Play(page);
     }
@@ -672,6 +683,7 @@ class MainForm : Form
     void ShowToolsPage() { ActivatePage(pageTools, navTools); }
     void ShowMusicPage() { ActivatePage(pageMusic, navMusic); }
     void ShowCursorPage() { ActivatePage(pageCursor, navCursor); }
+    void ShowVoicePage() { ActivatePage(pageVoice, navVoice); if (!voice.Running) RefreshVoiceDevices(); }
     void ShowSettingsPage()
     {
         ActivatePage(pageSettings, navSettings);
@@ -687,7 +699,7 @@ class MainForm : Form
     }
     void ShowFirstVisible()
     {
-        if (tabOn[0]) ShowTranslatePage(); else if (tabOn[1]) ShowToolsPage(); else if (tabOn[2]) ShowMusicPage(); else if (tabOn[3]) ShowCursorPage();
+        if (tabOn[0]) ShowTranslatePage(); else if (tabOn[1]) ShowToolsPage(); else if (tabOn[2]) ShowMusicPage(); else if (tabOn[3]) ShowCursorPage(); else if (tabOn[4]) ShowVoicePage();
         else ShowSettingsPage();
     }
 
@@ -803,6 +815,8 @@ class MainForm : Form
         trayMenu.Items.Add(TrayItem("Перевести текст с экрана", () => DoTranslate()));
         trayClickerItem = TrayItem("Включить автокликер", () => ToggleClicker());
         trayMenu.Items.Add(trayClickerItem);
+        trayVoiceItem = TrayItem("Включить изменение голоса", () => ToggleVoice());
+        trayMenu.Items.Add(trayVoiceItem);
         trayMenu.Items.Add(TrayItem("Распознать музыку", () => { ShowFromTray(); ShowMusicPage(); RecognizePcMusic(); }));
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add(TrayItem("Проверить обновления", () => { ShowFromTray(); ShowSettingsPage(); ShowSettingsTab(3); CheckUpdates(true); }));
@@ -811,6 +825,8 @@ class MainForm : Form
         {
             trayMenu.BackColor = Theme.Card; trayMenu.ForeColor = Theme.Text;
             trayClickerItem.Text = clicking ? "Выключить автокликер" : "Включить автокликер";
+            trayVoiceItem.Text = voice.Running ? "Выключить изменение голоса" : "Включить изменение голоса";
+            trayVoiceItem.Visible = tabOn[4];
         };
         tray = new NotifyIcon { Text = "Подручный", ContextMenuStrip = trayMenu, Visible = true };
         if (Icon != null) tray.Icon = Icon;
@@ -942,6 +958,172 @@ class MainForm : Form
         foreach (Control child in c.Controls) Recolor(child, from, to);
     }
 
+    // ---------- голос ----------
+    void BuildVoicePage()
+    {
+        buildPage = pageVoice;
+        Header(pageVoice, "Голос", "Меняет голос микрофона в реальном времени: пресеты, высота тона и эквалайзер");
+        voiceBuilding = true;
+
+        int n;
+        voicePreset = int.TryParse(Get("vpreset", "0"), out n) && n >= 0 && n < VoicePresets.Names.Length ? n : 0;
+        voiceEffect = int.TryParse(Get("veffect", ""), out n) && n >= 0 && n <= VoicePresets.FxCave ? n : VoicePresets.Effect[voicePreset];
+        int pitch = int.TryParse(Get("vpitch", ""), out n) ? Math.Max(-12, Math.Min(12, n)) : VoicePresets.Pitch[voicePreset];
+        var eqv = (int[])VoicePresets.Eq[voicePreset].Clone();
+        string[] saved = Get("veq", "").Split(new char[] { ',' });
+        if (saved.Length == 5)
+            for (int i = 0; i < 5; i++) if (int.TryParse(saved[i], out n)) eqv[i] = Math.Max(-EqPanel.Range, Math.Min(EqPanel.Range, n));
+
+        // пресеты
+        var gp = Section("Голос", 104, 142);
+        for (int i = 0; i < VoicePresets.Names.Length; i++)
+        {
+            int idx = i;
+            var b = Btn(gp, VoicePresets.Names[i], 20 + (i % 4) * 174, 46 + (i / 4) * 48, 162, () => ApplyVoicePreset(idx));
+            b.Height = 38; b.Primary = i == voicePreset;
+            voiceBtn[i] = b;
+        }
+
+        // эквалайзер и высота
+        var ge = Section("Эквалайзер", 254, 206);
+        eqPanel = new EqPanel { Left = 20, Top = 44, Width = 684, Height = 122 };
+        eqPanel.SetGains(eqv);
+        eqPanel.Changed += (s, e) => { if (!voiceBuilding) PushVoice(); };
+        eqPanel.Committed += (s, e) => Save_();
+        ge.Controls.Add(eqPanel);
+        Lbl(ge, "Высота, полутоны", 20, 176);
+        pitchSlider = new Slider { Left = 200, Top = 170, Width = 430, Minimum = -12, Maximum = 12 };
+        pitchSlider.Value = pitch;
+        pitchValue = new Label { Left = 638, Top = 176, Width = 46, Height = 20, TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Text, BackColor = Color.Transparent };
+        UpdatePitchLabel();
+        pitchSlider.ValueChanged += (s, e) => { UpdatePitchLabel(); if (!voiceBuilding) PushVoice(); };
+        pitchSlider.Committed += (s, e) => Save_();
+        ge.Controls.Add(pitchSlider); ge.Controls.Add(pitchValue);
+
+        // устройства и запуск
+        var gd = Section("Устройства", 468, 196);
+        Lbl(gd, "Микрофон", 20, 50);
+        micCombo = Combo(gd, 200, 44, new[] { "По умолчанию|-1" }, "0");
+        Lbl(gd, "Вывод (куда отправить)", 20, 88);
+        outCombo = Combo(gd, 200, 82, new[] { "По умолчанию|-1" }, "0");
+        Lbl(gd, "Слышать себя (лучше в наушниках)", 20, 126);
+        monToggle = new Toggle { Left = 640, Top = 122, Width = 44, Height = 24, Checked = Get("vmon", "0") == "1" };
+        monToggle.CheckedChanged += (s, e) => { if (voiceBuilding) return; Save_(); if (voice.Running) RestartVoice(); };
+        gd.Controls.Add(monToggle);
+        voiceStart = Btn(gd, "Включить изменение голоса", 20, 152, 440, ToggleVoice);
+        voiceStart.Primary = true; voiceStart.Height = 36;
+        meter = new LevelMeter { Left = 476, Top = 152, Width = 228, Height = 36 };
+        gd.Controls.Add(meter);
+        micCombo.SelectedIndexChanged += (s, e) => { if (voiceBuilding) return; Save_(); if (voice.Running) RestartVoice(); };
+        outCombo.SelectedIndexChanged += (s, e) => { if (voiceBuilding) return; Save_(); if (voice.Running) RestartVoice(); };
+
+        voiceTimer = new System.Windows.Forms.Timer { Interval = 40 };
+        voiceTimer.Tick += (s, e) =>
+        {
+            if (!voice.Running) return;
+            if (voice.Faulted) { StopVoice(); status.Text = "Звук остановился: устройство перестало отвечать. Включите изменение голоса заново."; return; }
+            if (Visible && currentPage == pageVoice) meter.SetPeak(voice.Level);
+        };
+
+        FillVoiceDevices(Get("vin", null), Get("vout", null));
+        voiceBuilding = false;
+        PushVoice();
+    }
+
+    void FillDevices(ComboBox c, List<string> names, string keep, bool preferVirtual)
+    {
+        var codes = new List<string>();
+        c.Items.Clear();
+        c.Items.Add("По умолчанию"); codes.Add("-1");
+        for (int i = 0; i < names.Count; i++) { c.Items.Add(names[i]); codes.Add(i.ToString()); }
+        int sel = 0;
+        if (keep != null)
+        {
+            for (int i = 0; i < names.Count; i++) if (names[i] == keep) { sel = i + 1; break; }
+        }
+        else if (preferVirtual)
+        {
+            for (int i = 0; i < names.Count; i++)
+                if (names[i].IndexOf("CABLE Input", StringComparison.OrdinalIgnoreCase) >= 0 || names[i].IndexOf("VoiceMeeter Input", StringComparison.OrdinalIgnoreCase) >= 0) { sel = i + 1; break; }
+        }
+        c.Tag = codes.ToArray();
+        c.SelectedIndex = sel;
+    }
+    void FillVoiceDevices(string keepIn, string keepOut)
+    {
+        FillDevices(micCombo, VoiceEngine.InputDevices(), keepIn, false);
+        FillDevices(outCombo, VoiceEngine.OutputDevices(), keepOut, true);
+    }
+    // обновить списки при открытии вкладки (например, после подключения гарнитуры или VB-Cable)
+    void RefreshVoiceDevices()
+    {
+        if (micCombo == null || outCombo == null) return;
+        string mi = micCombo.SelectedItem as string, mo = outCombo.SelectedItem as string;
+        bool was = voiceBuilding; voiceBuilding = true;
+        try { FillVoiceDevices(mi ?? Get("vin", null), mo ?? Get("vout", null)); }
+        finally { voiceBuilding = was; }
+    }
+
+    void UpdatePitchLabel()
+    {
+        int v = pitchSlider.Value;
+        pitchValue.Text = v > 0 ? "+" + v : v.ToString();
+    }
+    void PushVoice() { voice.SetParams(pitchSlider.Value, eqPanel.Gains, voiceEffect); }
+    void ApplyVoicePreset(int i)
+    {
+        voicePreset = i; voiceEffect = VoicePresets.Effect[i];
+        voiceBuilding = true;
+        pitchSlider.Value = VoicePresets.Pitch[i];
+        eqPanel.SetGains(VoicePresets.Eq[i]);
+        voiceBuilding = false;
+        UpdatePitchLabel();
+        for (int k = 0; k < voiceBtn.Length; k++) { voiceBtn[k].Primary = k == i; voiceBtn[k].Invalidate(); }
+        PushVoice(); Save_();
+    }
+    void SaveVoice()
+    {
+        if (eqPanel == null || pitchSlider == null || micCombo == null || outCombo == null || monToggle == null) return;
+        cfg["vpreset"] = voicePreset.ToString();
+        cfg["veffect"] = voiceEffect.ToString();
+        cfg["vpitch"] = pitchSlider.Value.ToString();
+        cfg["veq"] = string.Join(",", Array.ConvertAll(eqPanel.Gains, g => g.ToString()));
+        string mi = micCombo.SelectedItem as string, mo = outCombo.SelectedItem as string;
+        if (mi != null) cfg["vin"] = mi;
+        if (mo != null) cfg["vout"] = mo;
+        cfg["vmon"] = monToggle.Checked ? "1" : "0";
+    }
+    void ToggleVoice()
+    {
+        if (voice.Running) { StopVoice(); status.Text = "Изменение голоса выключено"; return; }
+        if (!tabOn[4]) return;
+        PushVoice();
+        int inDev, outDev;
+        int.TryParse(Code(micCombo), out inDev);
+        int.TryParse(Code(outCombo), out outDev);
+        string err = voice.Start(inDev, outDev, monToggle.Checked ? -1 : -2);
+        if (err != null)
+        {
+            status.Text = err;
+            if (Visible) MessageBox.Show(this, err, "Голос", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        voiceStart.Text = "Выключить изменение голоса"; voiceStart.Primary = false; voiceStart.Invalidate();
+        meter.Active = true; meter.Clear();
+        voiceTimer.Start();
+        status.Text = outDev < 0
+            ? "Голос идёт на динамики по умолчанию: используйте наушники, иначе будет эхо."
+            : "Голос идёт на «" + outCombo.SelectedItem + "». В Discord или игре выберите соответствующий вход как микрофон (для VB-Cable — «CABLE Output»).";
+    }
+    void StopVoice()
+    {
+        if (voiceTimer != null) voiceTimer.Stop();
+        voice.Stop();
+        if (voiceStart != null) { voiceStart.Text = "Включить изменение голоса"; voiceStart.Primary = true; voiceStart.Invalidate(); }
+        if (meter != null) { meter.Active = false; meter.Clear(); }
+    }
+    void RestartVoice() { StopVoice(); ToggleVoice(); }
+
     // ---------- tabs ----------
     bool HkActive(int id)
     {
@@ -953,6 +1135,7 @@ class MainForm : Form
     void TabToggled(int i)
     {
         tabOn[i] = tabToggle[i].Checked;
+        if (i == 4 && !tabOn[4]) StopVoice();
         if (i == 1 && !tabOn[1]) StopClicker();   // no way to stop it from the keyboard or window afterwards
         ApplyTabs();
         Unregister(); if (IsHandleCreated) Register();
@@ -962,16 +1145,16 @@ class MainForm : Form
     // show/hide sidebar items and close the gaps
     void ApplyTabs()
     {
-        RoundButton[] navs = { navTranslate, navTools, navMusic, navCursor };
-        Panel[] pages = { pageTranslate, pageTools, pageMusic, pageCursor };
+        RoundButton[] navs = { navTranslate, navTools, navMusic, navCursor, navVoice };
+        Panel[] pages = { pageTranslate, pageTools, pageMusic, pageCursor, pageVoice };
         float sc = navTranslate.Height / 42f;   // 1 before the window is scaled, the DPI factor afterwards
         int y = 108;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 5; i++)
         {
             navs[i].Visible = tabOn[i];
             if (tabOn[i]) { navs[i].Top = (int)Math.Round(y * sc); y += 48; }
         }
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 5; i++)
             if (!tabOn[i] && currentPage == pages[i]) { ShowFirstVisible(); break; }
     }
 
@@ -1195,7 +1378,7 @@ class MainForm : Form
         int rgb;
         if (int.TryParse(Get("color", ""), System.Globalization.NumberStyles.HexNumber, null, out rgb))
             customColor = Color.FromArgb(unchecked((int)0xFF000000) | (rgb & 0xFFFFFF));
-        for (int i = 0; i < 4; i++) tabOn[i] = Get(TabKey(i), "1") == "1";
+        for (int i = 0; i < 5; i++) tabOn[i] = Get(TabKey(i), "1") == "1";
     }
     void Save_()
     {
@@ -1212,7 +1395,8 @@ class MainForm : Form
             cfg["anim"] = animSetting ? "1" : "0";
             cfg["theme"] = themeIndex.ToString();
             cfg["color"] = (customColor.ToArgb() & 0xFFFFFF).ToString("X6");
-            for (int i = 0; i < 4; i++) cfg[TabKey(i)] = tabOn[i] ? "1" : "0";
+            for (int i = 0; i < 5; i++) cfg[TabKey(i)] = tabOn[i] ? "1" : "0";
+            SaveVoice();
             cfg.Remove("happ"); cfg.Remove("hk3"); cfg.Remove("on3");
             if (updAuto != null) cfg["autoupdate"] = updAuto.Checked ? "1" : "0";
             if (trayToggle != null) cfg["tray"] = trayToggle.Checked ? "1" : "0";
@@ -1595,7 +1779,7 @@ class MainForm : Form
             return;
         }
         if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
-        CloseOverlay(); StopClicker(); Unregister(); Save_();
+        CloseOverlay(); StopClicker(); StopVoice(); Unregister(); Save_();
         wall.Dispose();
         if (trackRevealTimer != null) { trackRevealTimer.Stop(); trackRevealTimer.Dispose(); }
         if (trackCover != null && trackCover.Image != null) trackCover.Image.Dispose();

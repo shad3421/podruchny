@@ -264,7 +264,7 @@ static class Theme
         TextRenderer.DrawText(g, text, f, cap, fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
     }
 
-    // small line icons for the sidebar: 0 translate, 1 clicker, 2 music, 3 launch, 4 settings, 5 cursors
+    // small line icons for the sidebar: 0 translate, 1 clicker, 2 music, 3 launch, 4 settings, 5 cursors, 6 microphone
     public static void Icon(Graphics g, int kind, Rectangle r, Color c)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -307,6 +307,17 @@ static class Theme
                         new PointF(x + s * 0.67f, y + s * 0.48f) });
                     g.DrawArc(pen, x + s * 0.54f, y + s * 0.18f, s * 0.26f, s * 0.26f, 230, 130);
                     g.DrawArc(pen, x + s * 0.62f, y + s * 0.10f, s * 0.30f, s * 0.30f, 230, 130);
+                    break;
+                case 6:
+                    // микрофон: капсула, дужка и стойка
+                    float cw = s * 0.28f, ch = s * 0.50f, cx0 = x + s * 0.36f, cy0 = y + s * 0.04f;
+                    g.DrawArc(pen, cx0, cy0, cw, cw, 180, 180);
+                    g.DrawArc(pen, cx0, cy0 + ch - cw, cw, cw, 0, 180);
+                    g.DrawLine(pen, cx0, cy0 + cw / 2, cx0, cy0 + ch - cw / 2);
+                    g.DrawLine(pen, cx0 + cw, cy0 + cw / 2, cx0 + cw, cy0 + ch - cw / 2);
+                    g.DrawArc(pen, x + s * 0.20f, y + s * 0.28f, s * 0.60f, s * 0.50f, 0, 180);
+                    g.DrawLine(pen, x + s * 0.50f, y + s * 0.78f, x + s * 0.50f, y + s * 0.94f);
+                    g.DrawLine(pen, x + s * 0.34f, y + s * 0.94f, x + s * 0.66f, y + s * 0.94f);
                     break;
                 default:
                     for (int i = 0; i < 3; i++)
